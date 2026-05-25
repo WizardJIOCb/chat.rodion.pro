@@ -6,8 +6,11 @@
   "scripts": {
     "assets": "node scripts/generate-assets.mjs",
     "build": "node scripts/build.mjs",
+    "db:up": "docker compose up -d db",
+    "db:down": "docker compose down",
+    "server": "node server/server.mjs",
     "smoke": "node scripts/smoke.mjs",
-    "dev": "node scripts/serve.mjs"
+    "dev": "node server/server.mjs"
   },
   "dependencies": {},
   "devDependencies": {}
