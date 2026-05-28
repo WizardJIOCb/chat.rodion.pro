@@ -2,7 +2,14 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const defaultUrl = "postgres://chat:chat@127.0.0.1:55432/chat";
+const defaultUrl = "postgres://chat:chat@127.0.0.1:55434/chat";
+
+function sqlEscapeString(value) {
+  if (value === null || value === undefined) return "NULL";
+  const str = String(value);
+  // Escape single quotes by doubling them (standard SQL)
+  return "'" + str.replace(/'/g, "''") + "'";
+}
 
 export class PostgresStore {
   constructor(url = process.env.DATABASE_URL ?? defaultUrl) {
@@ -14,11 +21,16 @@ export class PostgresStore {
   }
 
   run(sql, vars = {}) {
-    const args = ["-X", "-q", "-t", "-A", "-d", this.url, "-v", "ON_ERROR_STOP=1"];
-    for (const [key, value] of Object.entries(vars)) {
-      args.push("-v", `${key}=${value ?? ""}`);
+    let finalSql = sql;
+    if (vars && Object.keys(vars).length > 0) {
+      for (const [key, value] of Object.entries(vars)) {
+        // Use a distinct safe placeholder that cannot collide with SQL text
+        const ph = "__V_" + key + "__";
+        finalSql = finalSql.replaceAll(ph, sqlEscapeString(value));
+      }
     }
-    args.push("-c", sql);
+
+    const args = ["-X", "-q", "-t", "-A", "-d", this.url, "-v", "ON_ERROR_STOP=1", "-c", finalSql];
 
     const result = spawnSync("psql", args, {
       encoding: "utf8",
@@ -44,7 +56,7 @@ export class PostgresStore {
       `
       with created as (
         insert into users (username, display_name, password_hash, avatar)
-        values (lower(:'username'), :'displayName', :'passwordHash', :'avatar')
+        values (lower(__V_username__), __V_displayName__, __V_passwordHash__, __V_avatar__)
         returning id, username, display_name, avatar
       )
       select json_build_object(
@@ -71,7 +83,7 @@ export class PostgresStore {
           'avatar', avatar
         )
         from users
-        where username = lower(:'username')
+        where username = lower(__V_username__)
       ), 'null'::json);
       `,
       { username },
@@ -89,7 +101,7 @@ export class PostgresStore {
           'avatar', avatar
         )
         from users
-        where id = :'userId'::bigint
+        where id = __V_userId__::bigint
       ), 'null'::json);
       `,
       { userId },
@@ -100,14 +112,14 @@ export class PostgresStore {
     this.run(
       `
       insert into sessions (token, user_id, expires_at)
-      values (:'token', :'userId'::bigint, now() + (:'days'::int * interval '1 day'));
+      values (__V_token__, __V_userId__::bigint, now() + (__V_days__::int * interval '1 day'));
       `,
       { token, userId, days },
     );
   }
 
   deleteSession(token) {
-    this.run("delete from sessions where token = :'token';", { token });
+    this.run("delete from sessions where token = __V_token__;", { token });
   }
 
   getUserByToken(token) {
@@ -122,7 +134,7 @@ export class PostgresStore {
         )
         from sessions s
         join users u on u.id = s.user_id
-        where s.token = :'token'
+        where s.token = __V_token__
           and s.expires_at > now()
       ), 'null'::json);
       `,
@@ -142,10 +154,10 @@ export class PostgresStore {
           'avatar', avatar
         ) as item
         from users
-        where id <> :'userId'::bigint
+        where id <> __V_userId__::bigint
           and (
-            username ilike '%' || :'query' || '%'
-            or display_name ilike '%' || :'query' || '%'
+            username ilike '%' || __V_query__ || '%'
+            or display_name ilike '%' || __V_query__ || '%'
           )
         order by display_name
         limit 20
@@ -195,13 +207,13 @@ export class PostgresStore {
             )
           ) as item
         from chats c
-        join chat_members cm on cm.chat_id = c.id and cm.user_id = :'userId'::bigint
+        join chat_members cm on cm.chat_id = c.id and cm.user_id = __V_userId__::bigint
         left join lateral (
           select u.id, u.username, u.display_name, u.avatar
           from chat_members cm_other
           join users u on u.id = cm_other.user_id
           where cm_other.chat_id = c.id
-            and cm_other.user_id <> :'userId'::bigint
+            and cm_other.user_id <> __V_userId__::bigint
           order by u.display_name
           limit 1
         ) other_user on true
@@ -226,7 +238,7 @@ export class PostgresStore {
       select coalesce((
         select json_build_object('id', chat_id::text)
         from direct_pairs
-        where user_low = :'low'::bigint and user_high = :'high'::bigint
+        where user_low = __V_low__::bigint and user_high = __V_high__::bigint
       ), 'null'::json);
       `,
       { low, high },
@@ -237,19 +249,19 @@ export class PostgresStore {
       `
       with created as (
         insert into chats (type, created_by)
-        values ('direct', :'userId'::bigint)
+        values ('direct', __V_userId__::bigint)
         returning id
       ),
       inserted_members as (
         insert into chat_members (chat_id, user_id, role)
-        select id, :'userId'::bigint, 'member' from created
+        select id, __V_userId__::bigint, 'member' from created
         union all
-        select id, :'otherId'::bigint, 'member' from created
+        select id, __V_otherId__::bigint, 'member' from created
         on conflict do nothing
       ),
       inserted_pair as (
         insert into direct_pairs (chat_id, user_low, user_high)
-        select id, :'low'::bigint, :'high'::bigint from created
+        select id, __V_low__::bigint, __V_high__::bigint from created
         on conflict do nothing
       )
       select json_build_object('id', id::text)
@@ -264,7 +276,7 @@ export class PostgresStore {
       `
       with created as (
         insert into chats (type, title, created_by)
-        values ('group', :'title', :'userId'::bigint)
+        values ('group', __V_title__, __V_userId__::bigint)
         returning id
       )
       select json_build_object('id', id::text)
@@ -278,7 +290,7 @@ export class PostgresStore {
       this.run(
         `
         insert into chat_members (chat_id, user_id, role)
-        values (:'chatId'::bigint, :'memberId'::bigint, case when :'memberId' = :'userId' then 'owner' else 'member' end)
+        values (__V_chatId__::bigint, __V_memberId__::bigint, case when __V_memberId__ = __V_userId__ then 'owner' else 'member' end)
         on conflict do nothing;
         `,
         { chatId: chat.id, memberId, userId },
@@ -288,18 +300,17 @@ export class PostgresStore {
   }
 
   userIsMember({ userId, chatId }) {
-    return Boolean(
-      this.json(
-        `
-        select coalesce((
-          select true
-          from chat_members
-          where user_id = :'userId'::bigint and chat_id = :'chatId'::bigint
-        ), false)::json;
-        `,
-        { userId, chatId },
-      ),
+    const out = this.run(
+      `
+      select coalesce((
+        select true
+        from chat_members
+        where user_id = __V_userId__::bigint and chat_id = __V_chatId__::bigint
+      ), false);
+      `,
+      { userId, chatId },
     );
+    return out === "t" || out === "true";
   }
 
   listMessages({ userId, chatId }) {
@@ -313,7 +324,7 @@ export class PostgresStore {
           json_build_object(
             'id', m.id::text,
             'chatId', m.chat_id::text,
-            'mine', m.sender_id = :'userId'::bigint,
+            'mine', m.sender_id = __V_userId__::bigint,
             'senderId', m.sender_id::text,
             'author', u.display_name,
             'text', m.text,
@@ -324,11 +335,11 @@ export class PostgresStore {
           ) as item
         from messages m
         join users u on u.id = m.sender_id
-        where m.chat_id = :'chatId'::bigint
+        where m.chat_id = __V_chatId__::bigint
           and exists (
             select 1
             from chat_members cm
-            where cm.chat_id = m.chat_id and cm.user_id = :'userId'::bigint
+            where cm.chat_id = m.chat_id and cm.user_id = __V_userId__::bigint
           )
         order by m.created_at, m.id
       ) message_rows;
@@ -342,11 +353,11 @@ export class PostgresStore {
       `
       with created as (
         insert into messages (chat_id, sender_id, text, attachments)
-        select :'chatId'::bigint, :'userId'::bigint, :'text', :'attachments'::jsonb
+        select __V_chatId__::bigint, __V_userId__::bigint, __V_text__, __V_attachments__::jsonb
         where exists (
           select 1
           from chat_members
-          where chat_id = :'chatId'::bigint and user_id = :'userId'::bigint
+          where chat_id = __V_chatId__::bigint and user_id = __V_userId__::bigint
         )
         returning id, chat_id, sender_id, text, attachments, created_at
       )

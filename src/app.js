@@ -1,181 +1,23 @@
 const assetBase = document.currentScript?.src.includes("/src/") ? "./public/assets" : "./assets";
 const asset = (name) => `${assetBase}/${name}`;
 
-let chats = [
-  {
-    id: "team",
-    title: "Команда продукта",
-    subtitle: "5 участников",
-    avatar: asset("avatar-design.png"),
-    accent: "#229ed9",
-    time: "12:48",
-    lastMessage: "Финальный макет уже в чате",
-    online: true,
-    pinned: true,
-    unread: 3,
-    tags: ["work", "design", "product"],
-    pinnedText: "Релизный чеклист: тексты, иконки, файлы, smoke.",
-  },
-  {
-    id: "alina",
-    title: "Алина",
-    subtitle: "в сети",
-    avatar: asset("avatar-alina.png"),
-    accent: "#f47f59",
-    time: "11:20",
-    lastMessage: "Скину фото после созвона",
-    online: true,
-    tags: ["friend", "photo"],
-    pinnedText: "Не забыть отправить фото из галереи.",
-  },
-  {
-    id: "nikita",
-    title: "Никита",
-    subtitle: "был недавно",
-    avatar: asset("avatar-nikita.png"),
-    accent: "#21b58f",
-    time: "Вчера",
-    lastMessage: "Документ на согласовании",
-    muted: true,
-    tags: ["docs", "files"],
-  },
-  {
-    id: "family",
-    title: "Семья",
-    subtitle: "3 участника",
-    avatar: asset("avatar-family.png"),
-    accent: "#8f55cc",
-    time: "Пт",
-    lastMessage: "Голосовое 0:12",
-    unread: 1,
-    tags: ["family", "voice"],
-  },
-];
-
-const messagesByChat = {
-  team: [
-    {
-      id: "m1",
-      chatId: "team",
-      mine: false,
-      author: "Даша",
-      text: "Я обновила шапку и состояния пустого поиска.",
-      time: "12:31",
-      reactions: [{ emoji: "🔥", count: 2 }],
-    },
-    {
-      id: "m2",
-      chatId: "team",
-      mine: true,
-      author: "Вы",
-      text: "Супер. Добавил превью файлов и быструю отправку картинок.",
-      time: "12:35",
-      status: "read",
-      replyTo: {
-        author: "Даша",
-        text: "Я обновила шапку и состояния пустого поиска.",
-      },
-      reactions: [{ emoji: "👍", count: 1, active: true }],
-    },
-    {
-      id: "m3",
-      chatId: "team",
-      mine: false,
-      author: "Илья",
-      text: "Финальный макет уже в чате",
-      time: "12:48",
-      attachments: [
-        {
-          id: "a1",
-          kind: "image",
-          name: "dashboard-preview.png",
-          size: 1260000,
-          url: asset("sample-photo.png"),
-        },
-      ],
-    },
-  ],
-  alina: [
-    {
-      id: "a1",
-      chatId: "alina",
-      mine: false,
-      author: "Алина",
-      text: "Поймала красивый свет у рабочего стола.",
-      time: "11:18",
-      attachments: [
-        {
-          id: "photo-1",
-          kind: "image",
-          name: "morning-light.png",
-          size: 980000,
-          url: asset("sample-photo.png"),
-        },
-      ],
-    },
-    {
-      id: "a2",
-      chatId: "alina",
-      mine: true,
-      author: "Вы",
-      text: "Отлично, оставим это как обложку.",
-      time: "11:20",
-      status: "read",
-    },
-  ],
-  nikita: [
-    {
-      id: "n1",
-      chatId: "nikita",
-      mine: false,
-      author: "Никита",
-      text: "Проверь последнюю страницу, там новая смета.",
-      time: "Вчера",
-      attachments: [
-        {
-          id: "doc-1",
-          kind: "file",
-          name: "contract-v4.pdf",
-          size: 2420000,
-          mime: "application/pdf",
-        },
-      ],
-    },
-  ],
-  family: [
-    {
-      id: "f1",
-      chatId: "family",
-      mine: false,
-      author: "Мама",
-      text: "",
-      time: "Пт",
-      attachments: [
-        {
-          id: "voice-1",
-          kind: "voice",
-          name: "voice-message",
-          duration: "0:12",
-        },
-      ],
-      reactions: [{ emoji: "❤️", count: 3 }],
-    },
-  ],
-};
-
-const state = {
-  theme: "light",
-  activeChatId: "team",
-  chatSearch: "",
-  messageSearch: "",
-  searchOpen: false,
-  draft: "",
-  pendingAttachments: [],
-  replyTo: null,
-  pinnedOpen: true,
-  sidebarOpen: true,
-  dragging: false,
-};
+let currentUser = null;
+let chats = [];
+let messagesCache = {};
+let activeChatId = null;
+let chatSearch = "";
+let draft = "";
+let replyTo = null;
+let pinnedOpen = true;
+let sidebarOpen = true;
+let theme = localStorage.getItem("telechat_theme") || "light";
+let userSearchOpen = false;
+let userSearchQuery = "";
+let userSearchResults = [];
+let authMode = "login";
+let authError = "";
+let authLoading = false;
+let loading = false;
 
 const quickReactions = ["👍", "❤️", "🔥"];
 const root = document.getElementById("root");
@@ -204,6 +46,9 @@ const iconPaths = {
   heart: '<path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.6l-1-1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21l7.8-7.6 1-1a5.5 5.5 0 0 0 0-7.8Z"/>',
   checkCheck: '<path d="m18 6-7.5 7.5-3-3"/><path d="m22 7-8 8-1.5-1.5"/>',
   volume: '<path d="M11 5 6 9H2v6h4l5 4Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a9 9 0 0 1 0 14"/>',
+  plus: '<path d="M12 5v14"/><path d="M5 12h14"/>',
+  logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>',
+  user: '<path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>',
 };
 
 function icon(name, size = 20, className = "") {
@@ -216,13 +61,7 @@ function iconButton(action, title, name, extraClass = "", attrs = "") {
 
 function escapeHtml(value = "") {
   return String(value).replace(/[&<>"']/g, (char) => {
-    const entities = {
-      "&": "&amp;",
-      "<": "&lt;",
-      ">": "&gt;",
-      '"': "&quot;",
-      "'": "&#039;",
-    };
+    const entities = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;" };
     return entities[char];
   });
 }
@@ -235,12 +74,18 @@ function isMobile() {
   return window.matchMedia("(max-width: 780px)").matches;
 }
 
+function formatTime(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return d.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
+}
+
 function activeChat() {
-  return chats.find((chat) => chat.id === state.activeChatId) ?? chats[0];
+  return chats.find((c) => c.id === activeChatId) || chats[0] || null;
 }
 
 function activeMessages() {
-  return messagesByChat[state.activeChatId] ?? [];
+  return activeChatId ? (messagesCache[activeChatId] || []) : [];
 }
 
 function formatSize(size) {
@@ -251,197 +96,519 @@ function formatSize(size) {
 }
 
 function attachmentLabel(attachments = []) {
-  const images = attachments.filter((item) => item.kind === "image").length;
-  const files = attachments.filter((item) => item.kind === "file").length;
-  const voice = attachments.some((item) => item.kind === "voice");
-
-  if (voice) return "Голосовое сообщение";
-  if (images && files) return `Фото ${images} · файл ${files}`;
+  if (!attachments.length) return "";
+  const images = attachments.filter((a) => a.kind === "image").length;
   if (images) return images === 1 ? "Фото" : `Фото ${images}`;
-  if (files) return files === 1 ? "Файл" : `Файлы ${files}`;
   return "Вложение";
 }
 
-function avatar(chat, small = false) {
+function avatarHtml(chat, small = false) {
+  const src = chat && chat.avatar ? chat.avatar : asset("avatar-design.png");
+  const online = chat && chat.online;
   return `
-    <span class="avatar ${small ? "avatar--small" : ""}" style="--accent: ${chat.accent}">
-      <img src="${chat.avatar}" alt="" />
-      ${chat.online ? '<span class="avatar__status"></span>' : ""}
+    <span class="avatar ${small ? "avatar--small" : ""}" style="--accent: ${chat && chat.accent ? chat.accent : "#229ed9"}">
+      <img src="${escapeHtml(src)}" alt="" />
+      ${online ? '<span class="avatar__status"></span>' : ""}
     </span>
   `;
 }
 
 function attachmentView(attachment) {
-  if (attachment.kind === "image") {
+  if (!attachment) return "";
+  if (attachment.kind === "image" && attachment.url) {
     return `
       <figure class="attachment attachment--image">
-        <img src="${escapeHtml(attachment.url)}" alt="${escapeHtml(attachment.name)}" />
-        <figcaption>${escapeHtml(attachment.name)}</figcaption>
+        <img src="${escapeHtml(attachment.url)}" alt="${escapeHtml(attachment.name || "")}" />
+        <figcaption>${escapeHtml(attachment.name || "image")}</figcaption>
       </figure>
     `;
   }
-
   if (attachment.kind === "voice") {
     const bars = [14, 24, 18, 34, 22, 30, 16, 28, 36, 20, 26, 14, 32, 18, 24, 16];
     return `
       <div class="attachment attachment--voice">
         <span class="voice-button">${icon("volume", 18)}</span>
-        <span class="voice-wave">
-          ${bars.map((bar) => `<span style="height: ${bar}px"></span>`).join("")}
-        </span>
-        <span class="voice-duration">${escapeHtml(attachment.duration ?? "0:00")}</span>
+        <span class="voice-wave">${bars.map((bar) => `<span style="height:${bar}px"></span>`).join("")}</span>
+        <span class="voice-duration">${escapeHtml(attachment.duration || "0:00")}</span>
       </div>
     `;
   }
-
   return `
     <div class="attachment attachment--file">
       <span class="file-icon">${icon("file", 22)}</span>
       <span class="file-copy">
-        <strong>${escapeHtml(attachment.name)}</strong>
+        <strong>${escapeHtml(attachment.name || "file")}</strong>
         <span>${escapeHtml(formatSize(attachment.size) || attachment.mime || "Файл")}</span>
       </span>
-      <button class="icon-button icon-button--ghost" type="button" title="Скачать" aria-label="Скачать">
-        ${icon("download", 17)}
-      </button>
+      <button class="icon-button icon-button--ghost" type="button" title="Скачать">${icon("download", 17)}</button>
     </div>
   `;
 }
 
-function renderFrame() {
-  root.innerHTML = `
-    <main class="app-shell ${state.sidebarOpen ? "sidebar-open" : ""}" data-theme="${state.theme}" id="app-shell">
-      <aside class="sidebar">
-        <header class="sidebar__top">
-          ${iconButton("menu", "Меню", "menu")}
-          <h1>Telechat</h1>
-          <button class="icon-button" type="button" title="Тема" aria-label="Тема" data-action="theme" id="theme-button"></button>
-        </header>
-        <label class="search-field">
-          ${icon("search", 17)}
-          <input id="chat-search" value="${escapeHtml(state.chatSearch)}" placeholder="Поиск" autocomplete="off" />
-        </label>
-        <nav class="chat-list" id="chat-list" aria-label="Диалоги"></nav>
-      </aside>
-      <section class="chat-panel">
-        <header class="chat-header" id="chat-header"></header>
-        <div id="pinned-slot"></div>
-        <div class="message-date">Сегодня</div>
-        <div class="messages" id="messages" aria-live="polite"></div>
-        <form class="composer" id="composer"></form>
-      </section>
-    </main>
-  `;
+async function apiFetch(path, options = {}) {
+  const res = await fetch(path, {
+    credentials: "include",
+    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
+    ...options,
+  });
+  const text = await res.text();
+  let data = {};
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch {
+    data = { error: text || "Request failed" };
+  }
+  if (!res.ok) {
+    const msg = data.error || `Ошибка ${res.status}`;
+    const err = new Error(msg);
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
 
-  renderThemeButton();
+async function checkSession() {
+  try {
+    const { user } = await apiFetch("/api/me");
+    currentUser = user;
+    return true;
+  } catch {
+    currentUser = null;
+    return false;
+  }
+}
+
+async function doLogin(username, password) {
+  authLoading = true;
+  authError = "";
+  render();
+  try {
+    const { user } = await apiFetch("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ username: username.trim(), password }),
+    });
+    currentUser = user;
+    authError = "";
+    await loadChats();
+    if (chats.length) selectChat(chats[0].id);
+  } catch (e) {
+    authError = e.message || "Ошибка входа";
+  }
+  authLoading = false;
+  render();
+}
+
+async function doRegister(username, displayName, password) {
+  authLoading = true;
+  authError = "";
+  render();
+  try {
+    const { user } = await apiFetch("/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify({
+        username: username.trim(),
+        displayName: displayName.trim() || username.trim(),
+        password,
+      }),
+    });
+    currentUser = user;
+    authError = "";
+    await loadChats();
+  } catch (e) {
+    authError = e.message || "Ошибка регистрации";
+  }
+  authLoading = false;
+  render();
+}
+
+async function doLogout() {
+  try {
+    await apiFetch("/api/auth/logout", { method: "POST" });
+  } catch {}
+  currentUser = null;
+  chats = [];
+  messagesCache = {};
+  activeChatId = null;
+  userSearchOpen = false;
+  render();
+}
+
+async function loadChats() {
+  loading = true;
+  renderChatList();
+  try {
+    const res = await apiFetch("/api/chats");
+    chats = res.chats || [];
+  } catch (e) {
+    console.warn("loadChats failed", e);
+    chats = chats.length ? chats : [];
+  }
+  loading = false;
+  renderChatList();
+}
+
+async function loadMessages(chatId) {
+  if (!chatId) return;
+  try {
+    const res = await apiFetch(`/api/chats/${chatId}/messages`);
+    messagesCache[chatId] = res.messages || [];
+  } catch (e) {
+    if (!messagesCache[chatId]) messagesCache[chatId] = [];
+  }
+  if (activeChatId === chatId) renderMessages();
+}
+
+async function sendMessage() {
+  const text = draft.trim();
+  if (!activeChatId || !text) return;
+  const chatId = activeChatId;
+  const tempId = "tmp-" + makeId();
+  const optimistic = {
+    id: tempId,
+    chatId,
+    mine: true,
+    author: currentUser?.displayName || "Вы",
+    text,
+    time: "сейчас",
+    status: "sent",
+    attachments: [],
+  };
+  messagesCache[chatId] = [...(messagesCache[chatId] || []), optimistic];
+  const oldDraft = draft;
+  draft = "";
+  replyTo = null;
+  renderComposer();
+  renderMessages();
+
+  try {
+    const res = await apiFetch(`/api/chats/${chatId}/messages`, {
+      method: "POST",
+      body: JSON.stringify({ text }),
+    });
+    if (res.message) {
+      messagesCache[chatId] = (messagesCache[chatId] || []).map((m) =>
+        m.id === tempId ? res.message : m,
+      );
+    }
+    await loadChats();
+    renderMessages();
+    renderComposer();
+  } catch (e) {
+    messagesCache[chatId] = (messagesCache[chatId] || []).filter((m) => m.id !== tempId);
+    draft = oldDraft;
+    renderComposer();
+    renderMessages();
+    alert("Не удалось отправить сообщение: " + e.message);
+  }
+}
+
+async function startDirectChat(otherId) {
+  try {
+    const res = await apiFetch("/api/chats/direct", {
+      method: "POST",
+      body: JSON.stringify({ userId: otherId }),
+    });
+    await loadChats();
+    if (res.chat && res.chat.id) {
+      selectChat(res.chat.id);
+    }
+    closeUserSearch();
+  } catch (e) {
+    alert("Не удалось открыть чат: " + e.message);
+  }
+}
+
+async function searchUsers(q) {
+  const query = (q || "").trim();
+  if (!query) {
+    userSearchResults = [];
+    renderUserSearchResults();
+    return;
+  }
+  try {
+    const res = await apiFetch(`/api/users/search?q=${encodeURIComponent(query)}`);
+    userSearchResults = res.users || [];
+  } catch (e) {
+    userSearchResults = [];
+  }
+  renderUserSearchResults();
+}
+
+function selectChat(chatId) {
+  activeChatId = chatId;
+  replyTo = null;
+  draft = "";
+  if (isMobile()) sidebarOpen = false;
+  if (!messagesCache[chatId]) messagesCache[chatId] = [];
+  updateShell();
   renderChatList();
   renderHeader();
   renderPinned();
   renderMessages();
   renderComposer();
+  loadMessages(chatId);
 }
 
-function renderThemeButton() {
-  const button = document.getElementById("theme-button");
-  if (!button) return;
-  button.title = state.theme === "light" ? "Темная тема" : "Светлая тема";
-  button.setAttribute("aria-label", button.title);
-  button.innerHTML = state.theme === "light" ? icon("moon") : icon("sun");
+function openUserSearch() {
+  userSearchOpen = true;
+  userSearchQuery = "";
+  userSearchResults = [];
+  render();
+  setTimeout(() => {
+    const input = document.getElementById("user-search-input");
+    if (input) input.focus();
+  }, 50);
+}
+
+function closeUserSearch() {
+  userSearchOpen = false;
+  userSearchQuery = "";
+  userSearchResults = [];
+  render();
 }
 
 function updateShell() {
   const shell = document.getElementById("app-shell");
   if (!shell) return;
-  shell.dataset.theme = state.theme;
-  shell.classList.toggle("sidebar-open", state.sidebarOpen);
+  shell.dataset.theme = theme;
+  shell.classList.toggle("sidebar-open", sidebarOpen);
+}
+
+function renderAuth() {
+  const isLogin = authMode === "login";
+  return `
+    <div class="auth-screen" data-theme="${theme}">
+      <div class="auth-card">
+        <div class="auth-header">
+          <div class="auth-logo">Telechat</div>
+          <div class="auth-sub">Чат с регистрацией и поиском пользователей</div>
+        </div>
+
+        <div class="auth-tabs">
+          <button class="auth-tab ${isLogin ? "active" : ""}" data-action="auth-mode" data-mode="login">Вход</button>
+          <button class="auth-tab ${!isLogin ? "active" : ""}" data-action="auth-mode" data-mode="register">Регистрация</button>
+        </div>
+
+        <form id="auth-form" class="auth-form">
+          <label class="auth-field">
+            <span>Логин</span>
+            <input id="auth-username" type="text" autocomplete="username" placeholder="ivan_ivanov" required minlength="3" maxlength="24" />
+          </label>
+
+          ${!isLogin ? `
+            <label class="auth-field">
+              <span>Отображаемое имя</span>
+              <input id="auth-display" type="text" placeholder="Иван Иванов" maxlength="60" />
+            </label>
+          ` : ""}
+
+          <label class="auth-field">
+            <span>Пароль</span>
+            <input id="auth-password" type="password" autocomplete="${isLogin ? "current-password" : "new-password"}" placeholder="••••••••" required minlength="6" />
+          </label>
+
+          ${authError ? `<div class="auth-error">${escapeHtml(authError)}</div>` : ""}
+
+          <button class="auth-submit" type="submit" ${authLoading ? "disabled" : ""}>
+            ${authLoading ? "Подождите..." : (isLogin ? "Войти" : "Зарегистрироваться")}
+          </button>
+        </form>
+
+        <div class="auth-hint">
+          Логин: 3–24 символа, a-z, 0-9, _<br>
+          Пароль минимум 6 символов
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderMainShell() {
+  const userName = currentUser ? currentUser.displayName || currentUser.username : "";
+  const userAvatar = currentUser && currentUser.avatar ? currentUser.avatar : asset("avatar-design.png");
+
+  return `
+    <main class="app-shell ${sidebarOpen ? "sidebar-open" : ""}" data-theme="${theme}" id="app-shell">
+      <aside class="sidebar">
+        <header class="sidebar__top">
+          ${iconButton("menu", "Меню", "menu")}
+          <div class="sidebar__brand">
+            <strong>Telechat</strong>
+          </div>
+          <button class="icon-button" type="button" title="Новая переписка" aria-label="Новая переписка" data-action="new-chat">
+            ${icon("plus", 18)}
+          </button>
+          <button class="icon-button" type="button" title="Тема" aria-label="Тема" data-action="theme" id="theme-button"></button>
+        </header>
+
+        <div class="sidebar__me">
+          <img class="sidebar__me-avatar" src="${escapeHtml(userAvatar)}" alt="" />
+          <div class="sidebar__me-info">
+            <strong>${escapeHtml(userName)}</strong>
+            <span>@${escapeHtml(currentUser?.username || "")}</span>
+          </div>
+          <button class="icon-button" type="button" title="Выйти" aria-label="Выйти" data-action="logout">
+            ${icon("logout", 18)}
+          </button>
+        </div>
+
+        <label class="search-field">
+          ${icon("search", 17)}
+          <input id="chat-search" value="${escapeHtml(chatSearch)}" placeholder="Поиск чатов" autocomplete="off" />
+        </label>
+
+        <nav class="chat-list" id="chat-list" aria-label="Диалоги"></nav>
+      </aside>
+
+      <section class="chat-panel">
+        <header class="chat-header" id="chat-header"></header>
+        <div id="pinned-slot"></div>
+        <div class="messages" id="messages" aria-live="polite"></div>
+        <form class="composer" id="composer"></form>
+      </section>
+    </main>
+
+    ${userSearchOpen ? renderUserSearchModal() : ""}
+  `;
+}
+
+function renderUserSearchModal() {
+  return `
+    <div class="modal-backdrop" data-action="close-user-search">
+      <div class="modal" onclick="event.stopImmediatePropagation()">
+        <div class="modal__header">
+          <strong>Найти пользователя</strong>
+          ${iconButton("close-user-search", "Закрыть", "x")}
+        </div>
+        <div class="search-field" style="margin: 12px 0;">
+          ${icon("search", 17)}
+          <input id="user-search-input" type="text" value="${escapeHtml(userSearchQuery)}" placeholder="Имя или логин" autocomplete="off" />
+        </div>
+        <div class="user-search-results" id="user-search-results"></div>
+        <div class="modal__hint">Начните вводить имя — результаты появятся автоматически</div>
+      </div>
+    </div>
+  `;
+}
+
+function renderUserSearchResults() {
+  const container = document.getElementById("user-search-results");
+  if (!container) return;
+
+  if (!userSearchQuery.trim()) {
+    container.innerHTML = `<div class="user-search-empty">Введите запрос для поиска пользователей</div>`;
+    return;
+  }
+  if (!userSearchResults.length) {
+    container.innerHTML = `<div class="user-search-empty">Никого не найдено</div>`;
+    return;
+  }
+
+  container.innerHTML = userSearchResults
+    .map(
+      (u) => `
+        <div class="user-row">
+          <span class="avatar avatar--small" style="--accent:#229ed9">
+            <img src="${escapeHtml(u.avatar || asset("avatar-design.png"))}" alt="" />
+          </span>
+          <div class="user-row__info">
+            <strong>${escapeHtml(u.displayName)}</strong>
+            <span>@${escapeHtml(u.username)}</span>
+          </div>
+          <button class="btn btn-primary" type="button" data-action="start-direct" data-user-id="${u.id}">Написать</button>
+        </div>
+      `,
+    )
+    .join("");
+}
+
+function renderThemeButton() {
+  const button = document.getElementById("theme-button");
+  if (!button) return;
+  button.title = theme === "light" ? "Темная тема" : "Светлая тема";
+  button.setAttribute("aria-label", button.title);
+  button.innerHTML = theme === "light" ? icon("moon") : icon("sun");
 }
 
 function renderChatList() {
   const list = document.getElementById("chat-list");
   if (!list) return;
-  const query = state.chatSearch.trim().toLowerCase();
-  const filtered = query
-    ? chats.filter((chat) =>
-        [chat.title, chat.subtitle, chat.lastMessage, ...chat.tags].some((value) =>
-          value.toLowerCase().includes(query),
-        ),
-      )
-    : chats;
 
-  list.innerHTML =
-    filtered
-      .map(
-        (chat) => `
-          <button
-            class="chat-row ${chat.id === state.activeChatId ? "chat-row--active" : ""}"
-            type="button"
-            data-action="select-chat"
-            data-chat-id="${chat.id}"
-            style="--accent: ${chat.accent}"
-          >
-            ${avatar(chat)}
-            <span class="chat-row__main">
-              <span class="chat-row__title">
-                <strong>${escapeHtml(chat.title)}</strong>
-                <span>${escapeHtml(chat.time)}</span>
-              </span>
-              <span class="chat-row__preview">
-                ${chat.muted ? icon("bell", 13) : ""}
-                ${chat.pinned ? icon("pin", 13) : ""}
-                <span>${escapeHtml(chat.lastMessage)}</span>
-              </span>
+  const q = chatSearch.trim().toLowerCase();
+  let filtered = chats;
+  if (q) {
+    filtered = chats.filter((c) =>
+      [c.title, c.subtitle, c.lastMessage].some((v) => (v || "").toLowerCase().includes(q)),
+    );
+  }
+
+  if (!filtered.length) {
+    list.innerHTML = `<div class="empty-state">${q ? "Ничего не найдено" : "Нет чатов. Начните с поиска пользователей!"}</div>`;
+    return;
+  }
+
+  list.innerHTML = filtered
+    .map((chat) => {
+      const isActive = chat.id === activeChatId;
+      const accent = chat.accent || "#229ed9";
+      return `
+        <button
+          class="chat-row ${isActive ? "chat-row--active" : ""}"
+          type="button"
+          data-action="select-chat"
+          data-chat-id="${chat.id}"
+          style="--accent: ${accent}"
+        >
+          ${avatarHtml(chat)}
+          <span class="chat-row__main">
+            <span class="chat-row__title">
+              <strong>${escapeHtml(chat.title || "Чат")}</strong>
+              <span>${escapeHtml(chat.time || "")}</span>
             </span>
-            ${chat.unread ? `<span class="badge">${chat.unread}</span>` : ""}
-          </button>
-        `,
-      )
-      .join("") || '<div class="empty-state">Ничего не найдено</div>';
+            <span class="chat-row__preview">
+              ${chat.muted ? icon("bell", 13) : ""}
+              ${chat.pinned ? icon("pin", 13) : ""}
+              <span>${escapeHtml(chat.lastMessage || "Новый чат")}</span>
+            </span>
+          </span>
+          ${chat.unread ? `<span class="badge">${chat.unread}</span>` : ""}
+        </button>
+      `;
+    })
+    .join("");
 }
 
 function renderHeader() {
   const header = document.getElementById("chat-header");
-  const chat = activeChat();
   if (!header) return;
+  const chat = activeChat();
+  if (!chat) {
+    header.innerHTML = `<div class="chat-header__identity"><strong>Выберите чат</strong></div>`;
+    return;
+  }
 
   header.innerHTML = `
     ${iconButton("open-sidebar", "Назад", "chevronLeft", "chat-header__back")}
-    ${avatar(chat, true)}
+    ${avatarHtml(chat, true)}
     <div class="chat-header__identity">
-      <strong>${escapeHtml(chat.title)}</strong>
-      <span>${escapeHtml(chat.subtitle)}</span>
+      <strong>${escapeHtml(chat.title || "Чат")}</strong>
+      <span>${escapeHtml(chat.subtitle || "")}</span>
     </div>
-    ${
-      state.searchOpen
-        ? `
-          <label class="search-field search-field--header">
-            ${icon("search", 16)}
-            <input id="message-search" value="${escapeHtml(state.messageSearch)}" placeholder="Поиск" autocomplete="off" />
-            ${iconButton("close-message-search", "Закрыть", "x", "icon-button--inline")}
-          </label>
-        `
-        : ""
-    }
     <div class="chat-header__actions">
-      ${iconButton("open-message-search", "Поиск", "search")}
+      ${iconButton("refresh-chat", "Обновить сообщения", "search")}
       ${iconButton("call", "Звонок", "phone")}
       ${iconButton("video", "Видео", "video")}
-      ${iconButton("toggle-pinned", "Закреп", "pin", state.pinnedOpen ? "icon-button--active" : "")}
-      ${iconButton("more", "Еще", "more")}
+      ${iconButton("toggle-pinned", "Закреп", "pin", pinnedOpen ? "icon-button--active" : "")}
+      ${iconButton("more", "Ещё", "more")}
     </div>
   `;
-
-  if (state.searchOpen) {
-    const input = document.getElementById("message-search");
-    input?.focus();
-    input?.setSelectionRange(input.value.length, input.value.length);
-  }
 }
 
 function renderPinned() {
   const slot = document.getElementById("pinned-slot");
-  const chat = activeChat();
   if (!slot) return;
-  if (!state.pinnedOpen || !chat.pinnedText) {
+  const chat = activeChat();
+  if (!pinnedOpen || !chat || !chat.pinnedText) {
     slot.innerHTML = "";
     return;
   }
@@ -454,87 +621,44 @@ function renderPinned() {
   `;
 }
 
-function visibleMessages() {
-  const query = state.searchOpen ? state.messageSearch.trim().toLowerCase() : "";
-  if (!query) return activeMessages();
-  return activeMessages().filter((message) => {
-    const attachmentText = message.attachments?.map((item) => item.name).join(" ") ?? "";
-    return [message.text, message.author, attachmentText, message.replyTo?.text ?? ""].some((value) =>
-      value.toLowerCase().includes(query),
-    );
-  });
-}
-
 function messageCard(message) {
-  const attachments = message.attachments ?? [];
+  const attachments = message.attachments || [];
   const replyText = message.text || attachmentLabel(attachments);
+  const isMine = !!message.mine;
   return `
-    <article class="message ${message.mine ? "message--mine" : "message--theirs"}">
+    <article class="message ${isMine ? "message--mine" : "message--theirs"}">
       <div class="bubble">
-        ${!message.mine && activeChat().id === "team" ? `<strong class="message-author">${escapeHtml(message.author)}</strong>` : ""}
+        ${!isMine && activeChat()?.type === "group" ? `<strong class="message-author">${escapeHtml(message.author || "")}</strong>` : ""}
         ${
           message.replyTo
-            ? `
-              <div class="reply-ref">
-                <strong>${escapeHtml(message.replyTo.author)}</strong>
-                <span>${escapeHtml(message.replyTo.text)}</span>
-              </div>
-            `
+            ? `<div class="reply-ref"><strong>${escapeHtml(message.replyTo.author)}</strong><span>${escapeHtml(message.replyTo.text)}</span></div>`
             : ""
         }
         ${attachments.map(attachmentView).join("")}
         ${message.text ? `<p>${escapeHtml(message.text)}</p>` : ""}
         <footer class="message-meta">
           ${message.edited ? "<span>изм.</span>" : ""}
-          <time>${escapeHtml(message.time)}</time>
-          ${message.mine ? icon("checkCheck", 15, message.status === "read" ? "read" : "") : ""}
+          <time>${escapeHtml(message.time || formatTime(message.createdAt))}</time>
+          ${isMine ? icon("checkCheck", 15, message.status === "read" ? "read" : "") : ""}
         </footer>
-        <div class="message-tools" aria-label="Действия">
-          <button
-            class="icon-button icon-button--mini"
-            type="button"
-            title="Ответить"
-            aria-label="Ответить"
-            data-action="reply"
-            data-message-id="${message.id}"
-            data-reply-text="${escapeHtml(replyText)}"
-            data-reply-author="${escapeHtml(message.author)}"
-          >
+        <div class="message-tools">
+          <button class="icon-button icon-button--mini" type="button" title="Ответить" data-action="reply" data-message-id="${message.id}" data-reply-text="${escapeHtml(replyText)}" data-reply-author="${escapeHtml(message.author || "Сообщение")}">
             ${icon("reply", 14)}
           </button>
           ${quickReactions
             .map(
-              (emoji) => `
-                <button class="reaction-pick" type="button" title="${emoji}" data-action="toggle-reaction" data-message-id="${message.id}" data-emoji="${emoji}">
-                  ${emoji}
-                </button>
-              `,
+              (emoji) => `<button class="reaction-pick" type="button" data-action="toggle-reaction" data-message-id="${message.id}" data-emoji="${emoji}">${emoji}</button>`,
             )
             .join("")}
         </div>
       </div>
       ${
-        message.reactions?.length
-          ? `
-            <div class="reaction-row">
-              ${message.reactions
-                .map(
-                  (reaction) => `
-                    <button
-                      class="reaction-chip ${reaction.active ? "reaction-chip--active" : ""}"
-                      type="button"
-                      data-action="toggle-reaction"
-                      data-message-id="${message.id}"
-                      data-emoji="${reaction.emoji}"
-                    >
-                      <span>${reaction.emoji}</span>
-                      <span>${reaction.count}</span>
-                    </button>
-                  `,
-                )
-                .join("")}
-            </div>
-          `
+        message.reactions && message.reactions.length
+          ? `<div class="reaction-row">${message.reactions
+              .map(
+                (r) => `<button class="reaction-chip ${r.active ? "reaction-chip--active" : ""}" data-action="toggle-reaction" data-message-id="${message.id}" data-emoji="${r.emoji}"><span>${r.emoji}</span><span>${r.count}</span></button>`,
+              )
+              .join("")}</div>`
           : ""
       }
     </article>
@@ -544,373 +668,294 @@ function messageCard(message) {
 function renderMessages() {
   const panel = document.getElementById("messages");
   if (!panel) return;
-  const messages = visibleMessages();
+  const messages = activeMessages();
   panel.innerHTML = `
     ${
       messages.length
         ? messages.map(messageCard).join("")
-        : `<div class="empty-state">${state.searchOpen && state.messageSearch.trim() ? "Ничего не найдено" : "Пока нет сообщений"}</div>`
+        : `<div class="empty-state">${loading ? "Загрузка..." : "Пока нет сообщений. Напишите первым!"}</div>`
     }
     <div id="messages-end"></div>
   `;
-  document.getElementById("messages-end")?.scrollIntoView({ block: "end" });
+  const end = document.getElementById("messages-end");
+  if (end) end.scrollIntoView({ block: "end", behavior: "smooth" });
 }
 
 function renderComposer() {
   const composer = document.getElementById("composer");
   if (!composer) return;
-  composer.className = `composer ${state.dragging ? "composer--dragging" : ""}`;
+  const canSend = draft.trim().length > 0;
   composer.innerHTML = `
     ${
-      state.replyTo
-        ? `
-          <div class="composer__reply">
-            ${icon("reply", 15)}
-            <span>
-              <strong>${escapeHtml(state.replyTo.author)}</strong>
-              ${escapeHtml(state.replyTo.text)}
-            </span>
-            ${iconButton("clear-reply", "Закрыть", "x", "icon-button--inline")}
-          </div>
-        `
-        : ""
-    }
-    ${
-      state.pendingAttachments.length
-        ? `
-          <div class="pending-list">
-            ${state.pendingAttachments
-              .map(
-                (attachment) => `
-                  <span class="pending-item">
-                    ${attachment.kind === "image" ? icon("image", 16) : icon("file", 16)}
-                    <span>${escapeHtml(attachment.name)}</span>
-                    <button class="icon-button icon-button--inline" type="button" data-action="remove-pending" data-attachment-id="${attachment.id}" title="Убрать" aria-label="Убрать">
-                      ${icon("x", 14)}
-                    </button>
-                  </span>
-                `,
-              )
-              .join("")}
-          </div>
-        `
+      replyTo
+        ? `<div class="composer__reply">${icon("reply", 15)}<span><strong>${escapeHtml(replyTo.author)}</strong> ${escapeHtml(replyTo.text)}</span>${iconButton("clear-reply", "Отмена", "x", "icon-button--inline")}</div>`
         : ""
     }
     <div class="composer__row">
-      <input id="file-input" type="file" multiple hidden />
-      <input id="image-input" type="file" multiple hidden accept="image/*" />
-      ${iconButton("attach-file", "Файл", "paperclip")}
-      ${iconButton("attach-image", "Картинка", "imagePlus")}
       <label class="composer__input">
         ${icon("smile", 20)}
-        <textarea id="composer-text" rows="1" placeholder="Сообщение">${escapeHtml(state.draft)}</textarea>
+        <textarea id="composer-text" rows="1" placeholder="Сообщение">${escapeHtml(draft)}</textarea>
       </label>
-      <button class="send-button" id="primary-send" type="button" title="Голосовое" aria-label="Голосовое" data-action="send-voice">
-        ${icon("mic", 20)}
+      <button class="send-button" id="primary-send" type="button" title="${canSend ? "Отправить" : "Голосовое (не доступно)"}">
+        ${icon(canSend ? "send" : "mic", 20)}
       </button>
-      <button class="icon-button composer__heart" type="button" title="Лайк" aria-label="Лайк" data-action="quick-heart">
-        ${icon("heart", 20)}
-      </button>
+      <button class="icon-button composer__heart" type="button" title="Лайк" data-action="quick-heart">${icon("heart", 20)}</button>
     </div>
   `;
-  const textarea = document.getElementById("composer-text");
-  autoResizeTextarea(textarea);
+
+  const ta = document.getElementById("composer-text");
+  if (ta) {
+    autoResizeTextarea(ta);
+    ta.oninput = () => {
+      draft = ta.value;
+      autoResizeTextarea(ta);
+      updateSendButton();
+    };
+    ta.onkeydown = (e) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        sendMessage();
+      }
+    };
+  }
   updateSendButton();
 }
 
 function updateSendButton() {
-  const button = document.getElementById("primary-send");
-  if (!button) return;
-  const canSend = Boolean(state.draft.trim() || state.pendingAttachments.length);
-  button.type = canSend ? "submit" : "button";
-  button.title = canSend ? "Отправить" : "Голосовое";
-  button.setAttribute("aria-label", button.title);
-  if (canSend) {
-    button.removeAttribute("data-action");
-  } else {
-    button.dataset.action = "send-voice";
-  }
-  button.innerHTML = canSend ? icon("send", 20) : icon("mic", 20);
+  const btn = document.getElementById("primary-send");
+  if (!btn) return;
+  const can = draft.trim().length > 0;
+  btn.onclick = can ? () => sendMessage() : null;
+  btn.style.opacity = can ? "1" : "0.6";
+  btn.style.cursor = can ? "pointer" : "default";
 }
 
-function autoResizeTextarea(textarea) {
-  if (!textarea) return;
-  textarea.style.height = "auto";
-  textarea.style.height = `${Math.min(textarea.scrollHeight, 116)}px`;
-}
-
-function addFiles(files) {
-  if (!files.length) return;
-  state.pendingAttachments.push(
-    ...files.map((file) => ({
-      id: makeId(),
-      kind: file.type.startsWith("image/") ? "image" : "file",
-      name: file.name,
-      size: file.size,
-      mime: file.type,
-      url: URL.createObjectURL(file),
-    })),
-  );
-  renderComposer();
-}
-
-function removePendingAttachment(id) {
-  const removed = state.pendingAttachments.find((item) => item.id === id);
-  if (removed?.url?.startsWith("blob:")) URL.revokeObjectURL(removed.url);
-  state.pendingAttachments = state.pendingAttachments.filter((item) => item.id !== id);
-  renderComposer();
-}
-
-function updateChatPreview(chatId, preview) {
-  chats = chats.map((chat) =>
-    chat.id === chatId
-      ? {
-          ...chat,
-          lastMessage: preview,
-          time: "сейчас",
-          unread: 0,
-        }
-      : chat,
-  );
-  renderChatList();
-}
-
-function sendMessage() {
-  const text = state.draft.trim();
-  if (!text && !state.pendingAttachments.length) return;
-
-  const attachments = state.pendingAttachments.map((attachment) => ({ ...attachment }));
-  const message = {
-    id: makeId(),
-    chatId: state.activeChatId,
-    mine: true,
-    author: "Вы",
-    text,
-    time: "сейчас",
-    status: "sent",
-    attachments: attachments.length ? attachments : undefined,
-    replyTo: state.replyTo ?? undefined,
-  };
-  const chatId = state.activeChatId;
-  messagesByChat[chatId] = [...(messagesByChat[chatId] ?? []), message];
-
-  state.draft = "";
-  state.pendingAttachments = [];
-  state.replyTo = null;
-  updateChatPreview(chatId, text || attachmentLabel(attachments));
-  renderMessages();
-  renderComposer();
-
-  window.setTimeout(() => {
-    messagesByChat[chatId] = (messagesByChat[chatId] ?? []).map((item) =>
-      item.id === message.id ? { ...item, status: "read" } : item,
-    );
-    if (state.activeChatId === chatId) renderMessages();
-  }, 900);
-}
-
-function sendVoice() {
-  if (state.draft.trim() || state.pendingAttachments.length) {
-    sendMessage();
-    return;
-  }
-  const chatId = state.activeChatId;
-  const message = {
-    id: makeId(),
-    chatId,
-    mine: true,
-    author: "Вы",
-    text: "",
-    time: "сейчас",
-    status: "sent",
-    replyTo: state.replyTo ?? undefined,
-    attachments: [
-      {
-        id: makeId(),
-        kind: "voice",
-        name: "voice-message",
-        duration: "0:09",
-      },
-    ],
-  };
-  messagesByChat[chatId] = [...(messagesByChat[chatId] ?? []), message];
-  state.replyTo = null;
-  updateChatPreview(chatId, "Голосовое сообщение");
-  renderMessages();
-  renderComposer();
+function autoResizeTextarea(ta) {
+  if (!ta) return;
+  ta.style.height = "auto";
+  ta.style.height = Math.min(ta.scrollHeight, 116) + "px";
 }
 
 function toggleReaction(messageId, emoji) {
-  messagesByChat[state.activeChatId] = activeMessages().map((message) => {
-    if (message.id !== messageId) return message;
-    const reactions = message.reactions ?? [];
-    const existing = reactions.find((reaction) => reaction.emoji === emoji);
-    if (!existing) {
-      return { ...message, reactions: [...reactions, { emoji, count: 1, active: true }] };
+  if (!activeChatId) return;
+  const list = messagesCache[activeChatId] || [];
+  messagesCache[activeChatId] = list.map((m) => {
+    if (m.id !== messageId) return m;
+    const reactions = m.reactions ? [...m.reactions] : [];
+    const idx = reactions.findIndex((r) => r.emoji === emoji);
+    if (idx === -1) {
+      reactions.push({ emoji, count: 1, active: true });
+    } else {
+      const r = reactions[idx];
+      if (r.active) {
+        r.count = Math.max(0, r.count - 1);
+        r.active = false;
+      } else {
+        r.count++;
+        r.active = true;
+      }
+      if (r.count === 0) reactions.splice(idx, 1);
     }
-    return {
-      ...message,
-      reactions: reactions
-        .map((reaction) =>
-          reaction.emoji === emoji
-            ? {
-                ...reaction,
-                count: reaction.active ? Math.max(0, reaction.count - 1) : reaction.count + 1,
-                active: !reaction.active,
-              }
-            : reaction,
-        )
-        .filter((reaction) => reaction.count > 0),
-    };
+    return { ...m, reactions };
   });
   renderMessages();
 }
 
-function selectChat(chatId) {
-  state.activeChatId = chatId;
-  state.messageSearch = "";
-  state.searchOpen = false;
-  state.replyTo = null;
-  chats = chats.map((chat) => (chat.id === chatId ? { ...chat, unread: 0 } : chat));
-  if (isMobile()) state.sidebarOpen = false;
-  updateShell();
-  renderChatList();
-  renderHeader();
-  renderPinned();
-  renderMessages();
-  renderComposer();
+function updateThemeButton() {
+  const b = document.getElementById("theme-button");
+  if (!b) return;
+  b.innerHTML = theme === "light" ? icon("moon") : icon("sun");
+  b.title = theme === "light" ? "Тёмная тема" : "Светлая тема";
 }
 
-document.addEventListener("click", (event) => {
-  if (!(event.target instanceof Element)) return;
-  const button = event.target.closest("[data-action]");
-  if (!button) return;
-  const action = button.dataset.action;
+function attachGlobalListeners() {
+  // click delegation
+  document.addEventListener("click", (ev) => {
+    const target = ev.target;
+    if (!(target instanceof Element)) return;
 
-  if (action === "theme") {
-    state.theme = state.theme === "light" ? "dark" : "light";
-    updateShell();
-    renderThemeButton();
-  }
-  if (action === "select-chat") selectChat(button.dataset.chatId);
-  if (action === "open-sidebar") {
-    state.sidebarOpen = true;
-    updateShell();
-  }
-  if (action === "open-message-search") {
-    state.searchOpen = true;
-    renderHeader();
-    renderMessages();
-  }
-  if (action === "close-message-search") {
-    state.searchOpen = false;
-    state.messageSearch = "";
-    renderHeader();
-    renderMessages();
-  }
-  if (action === "toggle-pinned") {
-    state.pinnedOpen = !state.pinnedOpen;
-    renderHeader();
-    renderPinned();
-  }
-  if (action === "close-pinned") {
-    state.pinnedOpen = false;
-    renderHeader();
-    renderPinned();
-  }
-  if (action === "attach-file") document.getElementById("file-input")?.click();
-  if (action === "attach-image") document.getElementById("image-input")?.click();
-  if (action === "remove-pending") removePendingAttachment(button.dataset.attachmentId);
-  if (action === "clear-reply") {
-    state.replyTo = null;
-    renderComposer();
-  }
-  if (action === "reply") {
-    state.replyTo = {
-      author: button.dataset.replyAuthor ?? "Сообщение",
-      text: button.dataset.replyText ?? "",
-    };
-    renderComposer();
-    document.getElementById("composer-text")?.focus();
-  }
-  if (action === "toggle-reaction") toggleReaction(button.dataset.messageId, button.dataset.emoji);
-  if (action === "send-voice") sendVoice();
-  if (action === "quick-heart") {
-    state.draft = "❤️";
-    const textarea = document.getElementById("composer-text");
-    if (textarea) {
-      textarea.value = state.draft;
-      textarea.focus();
-      autoResizeTextarea(textarea);
+    // close modals on backdrop
+    if (target.classList.contains("modal-backdrop")) {
+      if (userSearchOpen) closeUserSearch();
+      return;
     }
-    updateSendButton();
-  }
-});
 
-document.addEventListener("input", (event) => {
-  const target = event.target;
-  if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) return;
-  if (target.id === "chat-search") {
-    state.chatSearch = target.value;
+    const btn = target.closest("[data-action]");
+    if (!btn) return;
+    const action = btn.dataset.action;
+
+    if (action === "theme") {
+      theme = theme === "light" ? "dark" : "light";
+      localStorage.setItem("telechat_theme", theme);
+      updateShell();
+      updateThemeButton();
+    }
+    if (action === "logout") doLogout();
+    if (action === "new-chat") openUserSearch();
+    if (action === "close-user-search") closeUserSearch();
+    if (action === "select-chat") {
+      selectChat(btn.dataset.chatId);
+    }
+    if (action === "open-sidebar") {
+      sidebarOpen = true;
+      updateShell();
+    }
+    if (action === "refresh-chat" && activeChatId) {
+      loadMessages(activeChatId);
+      loadChats();
+    }
+    if (action === "toggle-pinned") {
+      pinnedOpen = !pinnedOpen;
+      renderHeader();
+      renderPinned();
+    }
+    if (action === "close-pinned") {
+      pinnedOpen = false;
+      renderHeader();
+      renderPinned();
+    }
+    if (action === "start-direct") {
+      startDirectChat(btn.dataset.userId);
+    }
+    if (action === "auth-mode") {
+      authMode = btn.dataset.mode;
+      authError = "";
+      render();
+    }
+    if (action === "reply") {
+      replyTo = {
+        author: btn.dataset.replyAuthor || "Сообщение",
+        text: btn.dataset.replyText || "",
+      };
+      renderComposer();
+      document.getElementById("composer-text")?.focus();
+    }
+    if (action === "clear-reply") {
+      replyTo = null;
+      renderComposer();
+    }
+    if (action === "toggle-reaction") {
+      toggleReaction(btn.dataset.messageId, btn.dataset.emoji);
+    }
+    if (action === "quick-heart") {
+      draft = "❤️";
+      const ta = document.getElementById("composer-text");
+      if (ta) {
+        ta.value = draft;
+        autoResizeTextarea(ta);
+      }
+      renderComposer();
+    }
+  });
+
+  // input for chat search (live)
+  document.addEventListener("input", (ev) => {
+    const t = ev.target;
+    if (t.id === "chat-search") {
+      chatSearch = t.value;
+      renderChatList();
+    }
+    if (t.id === "user-search-input") {
+      userSearchQuery = t.value;
+      // debounce search
+      clearTimeout(window.__usTimer);
+      window.__usTimer = setTimeout(() => searchUsers(userSearchQuery), 220);
+    }
+  });
+
+  // auth form submit
+  document.addEventListener("submit", async (ev) => {
+    if (ev.target.id !== "auth-form") return;
+    ev.preventDefault();
+    const u = document.getElementById("auth-username")?.value || "";
+    const p = document.getElementById("auth-password")?.value || "";
+    const d = document.getElementById("auth-display")?.value || "";
+    if (authMode === "login") {
+      await doLogin(u, p);
+    } else {
+      await doRegister(u, d, p);
+    }
+  });
+
+  // drag & drop disabled in this version (text only)
+  // keyboard global
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      if (userSearchOpen) closeUserSearch();
+      if (replyTo) {
+        replyTo = null;
+        renderComposer();
+      }
+    }
+  });
+}
+
+function updateShell() {
+  const shell = document.getElementById("app-shell");
+  if (shell) {
+    shell.dataset.theme = theme;
+    shell.classList.toggle("sidebar-open", sidebarOpen);
+  }
+}
+
+function attachListeners() {
+  // re-attach per render for dynamic parts
+  const ta = document.getElementById("composer-text");
+  if (ta) {
+    ta.oninput = () => {
+      draft = ta.value;
+      autoResizeTextarea(ta);
+      updateSendButton();
+    };
+  }
+}
+
+async function initApp() {
+  const ok = await checkSession();
+  if (ok && currentUser) {
+    await loadChats();
+    if (chats.length > 0 && !activeChatId) {
+      activeChatId = chats[0].id;
+      await loadMessages(activeChatId);
+    }
+  }
+  render();
+  updateThemeButton();
+
+  // light polling for active chat messages (every 6s)
+  setInterval(() => {
+    if (currentUser && activeChatId && document.visibilityState === "visible") {
+      loadMessages(activeChatId);
+    }
+  }, 6000);
+
+  // also refresh chats occasionally
+  setInterval(() => {
+    if (currentUser && document.visibilityState === "visible") {
+      loadChats();
+    }
+  }, 25000);
+}
+
+function render() {
+  if (!root) return;
+  if (!currentUser) {
+    root.innerHTML = renderAuth();
+  } else {
+    root.innerHTML = renderMainShell();
+    renderThemeButton();
     renderChatList();
-  }
-  if (target.id === "message-search") {
-    state.messageSearch = target.value;
+    renderHeader();
+    renderPinned();
     renderMessages();
-  }
-  if (target.id === "composer-text") {
-    state.draft = target.value;
-    autoResizeTextarea(target);
-    updateSendButton();
-  }
-});
-
-document.addEventListener("change", (event) => {
-  const target = event.target;
-  if (!(target instanceof HTMLInputElement)) return;
-  if (target.id === "file-input" || target.id === "image-input") {
-    addFiles(Array.from(target.files ?? []));
-    target.value = "";
-  }
-});
-
-document.addEventListener("keydown", (event) => {
-  const target = event.target;
-  if (!(target instanceof HTMLTextAreaElement)) return;
-  if (target.id === "composer-text" && event.key === "Enter" && !event.shiftKey) {
-    event.preventDefault();
-    sendMessage();
-  }
-});
-
-document.addEventListener("submit", (event) => {
-  if (!(event.target instanceof HTMLFormElement)) return;
-  if (event.target.id === "composer") {
-    event.preventDefault();
-    sendMessage();
-  }
-});
-
-document.addEventListener("dragover", (event) => {
-  if (!event.dataTransfer?.types.includes("Files")) return;
-  event.preventDefault();
-  if (!state.dragging) {
-    state.dragging = true;
     renderComposer();
+    if (userSearchOpen) {
+      // results container populated after
+      setTimeout(() => renderUserSearchResults(), 10);
+    }
   }
-});
+  attachListeners();
+}
 
-document.addEventListener("dragleave", (event) => {
-  if (event.clientX > 0 && event.clientY > 0) return;
-  state.dragging = false;
-  renderComposer();
-});
-
-document.addEventListener("drop", (event) => {
-  if (!event.dataTransfer?.files.length) return;
-  event.preventDefault();
-  state.dragging = false;
-  addFiles(Array.from(event.dataTransfer.files));
-});
-
-renderFrame();
+// kick off
+initApp();

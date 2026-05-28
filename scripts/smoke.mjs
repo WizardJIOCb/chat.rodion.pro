@@ -30,7 +30,7 @@ if (!html.includes("./assets/app.js") || !html.includes("./assets/app.css")) {
 }
 
 const app = readFileSync(join(root, "dist/assets/app.js"), "utf8");
-for (const marker of ["Telechat", "sendMessage", "attach-image", "toggle-reaction"]) {
+for (const marker of ["Telechat", "doLogin", "startDirectChat", "user-search", "toggle-reaction"]) {
   if (!app.includes(marker)) throw new Error(`Missing app marker: ${marker}`);
 }
 
