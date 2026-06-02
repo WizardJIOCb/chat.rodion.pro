@@ -80,6 +80,8 @@ async function main() {
 
   try {
     await waitForServer(server);
+    const anonymousMe = await request("/api/me");
+    if (anonymousMe.data.user !== null) fail("Anonymous /api/me should return user: null");
 
     const suffix = Date.now().toString(36).slice(-8);
     const alice = await request("/api/auth/register", {
@@ -102,6 +104,19 @@ async function main() {
       body: { username: `api_${suffix}_a`, password: "secret1" },
     });
     assertHttpCookieUsable(login.response, "Alice login");
+
+    const emailLogin = `api-${suffix}@example.com`;
+    const emailUser = await request("/api/auth/register", {
+      method: "POST",
+      body: { username: emailLogin, displayName: "API Email", password: "secret1" },
+    });
+    assertHttpCookieUsable(emailUser.response, "Email registration");
+
+    const emailLoginResponse = await request("/api/auth/login", {
+      method: "POST",
+      body: { username: emailLogin, password: "secret1" },
+    });
+    assertHttpCookieUsable(emailLoginResponse.response, "Email login");
 
     const search = await request(`/api/users/search?q=${suffix}_b`, { cookie: aliceCookie });
     const bobUser = search.data.users.find((user) => user.id === bob.data.user.id);

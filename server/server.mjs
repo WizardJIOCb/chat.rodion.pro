@@ -114,7 +114,10 @@ function normalizeUsername(value) {
 }
 
 function validateUsername(username) {
-  return /^[a-z0-9_]{3,24}$/.test(username);
+  const isShortLogin = /^[a-z0-9_]{3,24}$/.test(username);
+  const isEmail = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(username)
+    && username.length <= 120;
+  return isShortLogin || isEmail;
 }
 
 function normalizeDisplayName(value) {
@@ -181,7 +184,7 @@ async function routeApi(request, response, url) {
     const password = String(body.password ?? "");
 
     if (!validateUsername(username)) {
-      sendError(response, 400, "Логин: 3-24 символа, латиница, цифры или _");
+      sendError(response, 400, "Введите email или логин 3-24 символа: латиница, цифры, _");
       return;
     }
     if (password.length < 6) {
@@ -235,8 +238,16 @@ async function routeApi(request, response, url) {
   }
 
   if (request.method === "GET" && url.pathname === "/api/me") {
-    const user = requireUser(request, response);
-    if (!user) return;
+    const token = tokenFromRequest(request);
+    if (!token) {
+      sendJson(response, 200, { user: null });
+      return;
+    }
+    const user = store.getUserByToken(token);
+    if (!user) {
+      sendJson(response, 200, { user: null }, { "Set-Cookie": clearSessionCookie(request) });
+      return;
+    }
     sendJson(response, 200, { user });
     return;
   }

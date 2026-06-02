@@ -180,8 +180,8 @@ async function apiFetch(path, options = {}) {
 async function checkSession() {
   try {
     const { user } = await apiFetch("/api/me");
-    currentUser = user;
-    return true;
+    currentUser = user || null;
+    return Boolean(user);
   } catch {
     currentUser = null;
     return false;
@@ -461,7 +461,7 @@ function renderAuth() {
         <form id="auth-form" class="auth-form">
           <label class="auth-field">
             <span>Логин</span>
-            <input id="auth-username" type="text" autocomplete="username" placeholder="ivan_ivanov" required minlength="3" maxlength="24" />
+            <input id="auth-username" type="text" autocomplete="username" placeholder="ivan_ivanov или mail@example.com" required minlength="3" maxlength="120" />
           </label>
 
           ${!isLogin ? `
@@ -484,7 +484,7 @@ function renderAuth() {
         </form>
 
         <div class="auth-hint">
-          Логин: 3–24 символа, a-z, 0-9, _<br>
+          Логин: email или 3–24 символа, a-z, 0-9, _<br>
           Пароль минимум 6 символов
         </div>
       </div>
