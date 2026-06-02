@@ -116,6 +116,7 @@ button {
   border-radius: 50%;
   color: var(--muted);
   background: transparent;
+  text-decoration: none;
   transition:
     color 140ms ease,
     background-color 140ms ease,
@@ -749,6 +750,21 @@ button {
   line-height: 1.45;
 }
 
+.composer__attach {
+  overflow: hidden;
+  color: var(--muted);
+  background: var(--panel);
+  border: 1px solid var(--line);
+}
+
+.composer__attach input {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
 .send-button {
   width: 46px;
   height: 46px;
@@ -1084,6 +1100,12 @@ button {
 }
 
 .modal-backdrop {
+  --accent: #229ed9;
+  --panel: #ffffff;
+  --panel-strong: #f5f8fb;
+  --line: #dbe4ea;
+  --text: #17212b;
+  --muted: #6b7b88;
   position: fixed;
   inset: 0;
   background: rgba(0, 0, 0, 0.45);
@@ -1092,6 +1114,13 @@ button {
   place-items: center;
   padding: 20px;
 }
+.modal-backdrop[data-theme="dark"] {
+  --panel: #182733;
+  --panel-strong: #14222d;
+  --line: #263844;
+  --text: #eef5f9;
+  --muted: #9dafbd;
+}
 .modal {
   width: 100%;
   max-width: 420px;
@@ -1099,6 +1128,7 @@ button {
   border-radius: 14px;
   padding: 16px 16px 18px;
   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.25);
+  color: var(--text);
 }
 .modal__header {
   display: flex;
@@ -1107,12 +1137,57 @@ button {
   padding: 4px 6px 10px;
   font-size: 16px;
 }
+.modal-tabs {
+  display: flex;
+  margin: 0 0 12px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--panel-strong);
+}
+.modal-tab {
+  flex: 1;
+  border: 0;
+  border-radius: 999px;
+  padding: 8px 12px;
+  color: var(--muted);
+  background: transparent;
+  font-weight: 650;
+}
+.modal-tab.active {
+  color: var(--text);
+  background: var(--panel);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+.modal-field {
+  margin: 0 0 12px;
+}
 .user-search-results {
   max-height: 320px;
   overflow: auto;
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--panel-strong);
+}
+.selected-members {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.selected-member {
+  max-width: 100%;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line));
+  border-radius: 999px;
+  padding: 5px 9px;
+  color: var(--accent);
+  background: var(--panel);
+  font-size: 12px;
+  font-weight: 650;
 }
 .user-row {
   display: grid;
@@ -1148,6 +1223,13 @@ button {
   font-size: 12px;
   color: var(--muted);
   text-align: center;
+}
+.group-actions {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
 }
 
 .btn {

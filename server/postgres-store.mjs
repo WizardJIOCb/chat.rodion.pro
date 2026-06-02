@@ -285,7 +285,9 @@ export class PostgresStore {
       { userId, title },
     );
 
-    const uniqueMemberIds = [...new Set([String(userId), ...memberIds.map(String)])];
+    const uniqueMemberIds = [...new Set([String(userId), ...memberIds.map(String)])].filter((id) =>
+      /^\d+$/.test(id),
+    );
     for (const memberId of uniqueMemberIds) {
       this.run(
         `
@@ -331,10 +333,43 @@ export class PostgresStore {
             'time', to_char(m.created_at, 'HH24:MI'),
             'createdAt', m.created_at,
             'status', 'read',
-            'attachments', m.attachments
+            'attachments', m.attachments,
+            'replyTo', case
+              when reply.id is null then null
+              else json_build_object(
+                'id', reply.id::text,
+                'author', reply_user.display_name,
+                'text', case
+                  when reply.text <> '' then reply.text
+                  when jsonb_array_length(reply.attachments) > 0 then 'Вложение'
+                  else 'Сообщение'
+                end
+              )
+            end,
+            'reactions', coalesce((
+              select json_agg(
+                json_build_object(
+                  'emoji', grouped.emoji,
+                  'count', grouped.count,
+                  'active', grouped.active
+                )
+                order by grouped.emoji
+              )
+              from (
+                select
+                  emoji,
+                  count(*)::int as count,
+                  bool_or(user_id = __V_userId__::bigint) as active
+                from message_reactions
+                where message_id = m.id
+                group by emoji
+              ) grouped
+            ), '[]'::json)
           ) as item
         from messages m
         join users u on u.id = m.sender_id
+        left join messages reply on reply.id = m.reply_to
+        left join users reply_user on reply_user.id = reply.sender_id
         where m.chat_id = __V_chatId__::bigint
           and exists (
             select 1
@@ -348,18 +383,31 @@ export class PostgresStore {
     );
   }
 
-  createMessage({ userId, chatId, text, attachments }) {
+  createMessage({ userId, chatId, text, attachments, replyTo }) {
     return this.json(
       `
       with created as (
-        insert into messages (chat_id, sender_id, text, attachments)
-        select __V_chatId__::bigint, __V_userId__::bigint, __V_text__, __V_attachments__::jsonb
+        insert into messages (chat_id, sender_id, text, attachments, reply_to)
+        select
+          __V_chatId__::bigint,
+          __V_userId__::bigint,
+          __V_text__,
+          __V_attachments__::jsonb,
+          __V_replyTo__::bigint
         where exists (
           select 1
           from chat_members
           where chat_id = __V_chatId__::bigint and user_id = __V_userId__::bigint
         )
-        returning id, chat_id, sender_id, text, attachments, created_at
+          and (
+            __V_replyTo__::bigint is null
+            or exists (
+              select 1
+              from messages reply
+              where reply.id = __V_replyTo__::bigint and reply.chat_id = __V_chatId__::bigint
+            )
+          )
+        returning id, chat_id, sender_id, text, attachments, reply_to, created_at
       )
       select coalesce((
         select json_build_object(
@@ -372,10 +420,25 @@ export class PostgresStore {
           'time', to_char(c.created_at, 'HH24:MI'),
           'createdAt', c.created_at,
           'status', 'read',
-          'attachments', c.attachments
+          'attachments', c.attachments,
+          'replyTo', case
+            when reply.id is null then null
+            else json_build_object(
+              'id', reply.id::text,
+              'author', reply_user.display_name,
+              'text', case
+                when reply.text <> '' then reply.text
+                when jsonb_array_length(reply.attachments) > 0 then 'Вложение'
+                else 'Сообщение'
+              end
+            )
+          end,
+          'reactions', '[]'::json
         )
         from created c
         join users u on u.id = c.sender_id
+        left join messages reply on reply.id = c.reply_to
+        left join users reply_user on reply_user.id = reply.sender_id
       ), 'null'::json);
       `,
       {
@@ -383,7 +446,63 @@ export class PostgresStore {
         chatId,
         text,
         attachments: JSON.stringify(attachments ?? []),
+        replyTo: replyTo || null,
       },
+    );
+  }
+
+  toggleReaction({ userId, messageId, emoji }) {
+    return this.json(
+      `
+      with target as (
+        select m.id
+        from messages m
+        join chat_members cm on cm.chat_id = m.chat_id and cm.user_id = __V_userId__::bigint
+        where m.id = __V_messageId__::bigint
+      ),
+      deleted as (
+        delete from message_reactions mr
+        using target
+        where mr.message_id = target.id
+          and mr.user_id = __V_userId__::bigint
+          and mr.emoji = __V_emoji__
+        returning mr.message_id
+      ),
+      inserted as (
+        insert into message_reactions (message_id, user_id, emoji)
+        select id, __V_userId__::bigint, __V_emoji__
+        from target
+        where not exists (select 1 from deleted)
+        on conflict do nothing
+        returning message_id
+      )
+      select coalesce((
+        select json_build_object(
+          'messageId', target.id::text,
+          'reactions', coalesce((
+            select json_agg(
+              json_build_object(
+                'emoji', grouped.emoji,
+                'count', grouped.count,
+                'active', grouped.active
+              )
+              order by grouped.emoji
+            )
+            from (
+              select
+                emoji,
+                count(*)::int as count,
+                bool_or(user_id = __V_userId__::bigint) as active
+              from message_reactions
+              where message_id = target.id
+              group by emoji
+            ) grouped
+          ), '[]'::json)
+        )
+        from target
+      ), 'null'::json);
+      `,
+      { userId, messageId, emoji },
     );
   }
 }

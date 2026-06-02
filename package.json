@@ -10,6 +10,7 @@
     "db:down": "docker compose down",
     "server": "node server/server.mjs",
     "smoke": "node scripts/smoke.mjs",
+    "test:api": "node scripts/api-smoke.mjs",
     "dev": "node server/server.mjs"
   },
   "dependencies": {},

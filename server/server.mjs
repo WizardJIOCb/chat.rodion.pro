@@ -7,6 +7,7 @@ import { PostgresStore } from "./postgres-store.mjs";
 const store = new PostgresStore();
 const sessionCookieName = "telechat_session";
 const maxBodyBytes = 12 * 1024 * 1024;
+const allowedReactions = new Set(["👍", "❤️", "🔥"]);
 
 const contentTypes = {
   ".html": "text/html; charset=utf-8",
@@ -49,12 +50,35 @@ function parseCookies(header = "") {
   );
 }
 
-function makeSessionCookie(token) {
-  return `${sessionCookieName}=${encodeURIComponent(token)}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${60 * 60 * 24 * 14}`;
+function requestUsesHttps(request) {
+  const forced = process.env.SESSION_COOKIE_SECURE;
+  if (forced === "1" || forced === "true") return true;
+  if (forced === "0" || forced === "false") return false;
+
+  const forwardedProto = String(request.headers["x-forwarded-proto"] || "")
+    .split(",")
+    .map((part) => part.trim().toLowerCase());
+  return request.socket.encrypted || forwardedProto.includes("https");
 }
 
-function clearSessionCookie() {
-  return `${sessionCookieName}=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0`;
+function sessionCookieOptions(request, maxAge) {
+  return [
+    "HttpOnly",
+    "Path=/",
+    "SameSite=Lax",
+    requestUsesHttps(request) ? "Secure" : "",
+    `Max-Age=${maxAge}`,
+  ]
+    .filter(Boolean)
+    .join("; ");
+}
+
+function makeSessionCookie(request, token) {
+  return `${sessionCookieName}=${encodeURIComponent(token)}; ${sessionCookieOptions(request, 60 * 60 * 24 * 14)}`;
+}
+
+function clearSessionCookie(request) {
+  return `${sessionCookieName}=; ${sessionCookieOptions(request, 0)}`;
 }
 
 function sendJson(response, status, payload, headers = {}) {
@@ -110,18 +134,21 @@ function avatarFor(username) {
 
 function normalizeAttachments(input) {
   if (!Array.isArray(input)) return [];
-  return input.slice(0, 8).map((item) => {
-    const kind = item?.kind === "image" ? "image" : "file";
-    const url = String(item?.url ?? "").slice(0, 3_500_000);
-    return {
-      id: String(item?.id ?? randomBytes(8).toString("hex")),
-      kind,
-      name: String(item?.name ?? "attachment").slice(0, 160),
-      size: Number.isFinite(Number(item?.size)) ? Number(item.size) : 0,
-      mime: String(item?.mime ?? "").slice(0, 120),
-      url,
-    };
-  });
+  return input
+    .slice(0, 8)
+    .map((item) => {
+      const kind = item?.kind === "image" ? "image" : "file";
+      const url = String(item?.url ?? "").slice(0, 3_500_000);
+      return {
+        id: String(item?.id ?? randomBytes(8).toString("hex")),
+        kind,
+        name: String(item?.name ?? "attachment").slice(0, 160),
+        size: Number.isFinite(Number(item?.size)) ? Number(item.size) : 0,
+        mime: String(item?.mime ?? "").slice(0, 120),
+        url,
+      };
+    })
+    .filter((item) => item.name || item.url);
 }
 
 function tokenFromRequest(request) {
@@ -171,7 +198,7 @@ async function routeApi(request, response, url) {
       });
       const token = randomBytes(32).toString("hex");
       store.createSession({ token, userId: user.id });
-      sendJson(response, 201, { user }, { "Set-Cookie": makeSessionCookie(token) });
+      sendJson(response, 201, { user }, { "Set-Cookie": makeSessionCookie(request, token) });
     } catch (error) {
       if (String(error.message).includes("duplicate key")) {
         sendError(response, 409, "Логин уже занят");
@@ -196,14 +223,14 @@ async function routeApi(request, response, url) {
     const token = randomBytes(32).toString("hex");
     store.createSession({ token, userId: user.id });
     delete user.passwordHash;
-    sendJson(response, 200, { user }, { "Set-Cookie": makeSessionCookie(token) });
+    sendJson(response, 200, { user }, { "Set-Cookie": makeSessionCookie(request, token) });
     return;
   }
 
   if (request.method === "POST" && url.pathname === "/api/auth/logout") {
     const token = tokenFromRequest(request);
     if (token) store.deleteSession(token);
-    sendJson(response, 200, { ok: true }, { "Set-Cookie": clearSessionCookie() });
+    sendJson(response, 200, { ok: true }, { "Set-Cookie": clearSessionCookie(request) });
     return;
   }
 
@@ -243,13 +270,38 @@ async function routeApi(request, response, url) {
   if (request.method === "POST" && url.pathname === "/api/groups") {
     const body = await readJson(request);
     const title = String(body.title ?? "").trim().slice(0, 80);
-    const memberIds = Array.isArray(body.memberIds) ? body.memberIds.map(String) : [];
+    const memberIds = Array.isArray(body.memberIds)
+      ? [...new Set(body.memberIds.map(String))].filter(
+          (id) => /^\d+$/.test(id) && id !== user.id && store.getPublicUser(id),
+        )
+      : [];
     if (title.length < 2) {
       sendError(response, 400, "Название группы слишком короткое");
       return;
     }
     const chat = store.createGroup({ userId: user.id, title, memberIds });
     sendJson(response, 201, { chat });
+    return;
+  }
+
+  const reactionMatch = url.pathname.match(/^\/api\/messages\/(\d+)\/reactions$/);
+  if (reactionMatch && request.method === "POST") {
+    const body = await readJson(request);
+    const emoji = String(body.emoji ?? "");
+    if (!allowedReactions.has(emoji)) {
+      sendError(response, 400, "Реакция не поддерживается");
+      return;
+    }
+    const result = store.toggleReaction({
+      userId: user.id,
+      messageId: reactionMatch[1],
+      emoji,
+    });
+    if (!result) {
+      sendError(response, 404, "Сообщение не найдено");
+      return;
+    }
+    sendJson(response, 200, result);
     return;
   }
 
@@ -269,11 +321,12 @@ async function routeApi(request, response, url) {
     const body = await readJson(request);
     const text = String(body.text ?? "").trim().slice(0, 4000);
     const attachments = normalizeAttachments(body.attachments);
+    const replyTo = body.replyTo && /^\d+$/.test(String(body.replyTo)) ? String(body.replyTo) : null;
     if (!text && !attachments.length) {
       sendError(response, 400, "Пустое сообщение");
       return;
     }
-    const message = store.createMessage({ userId: user.id, chatId, text, attachments });
+    const message = store.createMessage({ userId: user.id, chatId, text, attachments, replyTo });
     if (!message) {
       sendError(response, 404, "Чат не найден");
       return;

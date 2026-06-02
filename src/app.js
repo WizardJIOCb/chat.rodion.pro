@@ -8,16 +8,22 @@ let activeChatId = null;
 let chatSearch = "";
 let draft = "";
 let replyTo = null;
+let pendingAttachments = [];
 let pinnedOpen = true;
 let sidebarOpen = true;
 let theme = localStorage.getItem("telechat_theme") || "light";
 let userSearchOpen = false;
+let userSearchMode = "direct";
 let userSearchQuery = "";
 let userSearchResults = [];
+let groupTitle = "";
+let groupMembers = [];
+let groupError = "";
 let authMode = "login";
 let authError = "";
 let authLoading = false;
 let loading = false;
+let refreshBusy = false;
 
 const quickReactions = ["👍", "❤️", "🔥"];
 const root = document.getElementById("root");
@@ -140,7 +146,11 @@ function attachmentView(attachment) {
         <strong>${escapeHtml(attachment.name || "file")}</strong>
         <span>${escapeHtml(formatSize(attachment.size) || attachment.mime || "Файл")}</span>
       </span>
-      <button class="icon-button icon-button--ghost" type="button" title="Скачать">${icon("download", 17)}</button>
+      ${
+        attachment.url
+          ? `<a class="icon-button icon-button--ghost" href="${escapeHtml(attachment.url)}" download="${escapeHtml(attachment.name || "file")}" title="Скачать" aria-label="Скачать">${icon("download", 17)}</a>`
+          : `<button class="icon-button icon-button--ghost" type="button" title="Скачать">${icon("download", 17)}</button>`
+      }
     </div>
   `;
 }
@@ -251,18 +261,25 @@ async function loadMessages(chatId) {
   if (!chatId) return;
   try {
     const res = await apiFetch(`/api/chats/${chatId}/messages`);
-    messagesCache[chatId] = res.messages || [];
+    const nextMessages = res.messages || [];
+    const previous = JSON.stringify(messagesCache[chatId] || []);
+    const next = JSON.stringify(nextMessages);
+    if (previous !== next) {
+      messagesCache[chatId] = nextMessages;
+      if (activeChatId === chatId) renderMessages();
+    }
   } catch (e) {
     if (!messagesCache[chatId]) messagesCache[chatId] = [];
   }
-  if (activeChatId === chatId) renderMessages();
 }
 
 async function sendMessage() {
   const text = draft.trim();
-  if (!activeChatId || !text) return;
+  const attachments = pendingAttachments;
+  if (!activeChatId || (!text && !attachments.length)) return;
   const chatId = activeChatId;
   const tempId = "tmp-" + makeId();
+  const reply = replyTo;
   const optimistic = {
     id: tempId,
     chatId,
@@ -271,11 +288,15 @@ async function sendMessage() {
     text,
     time: "сейчас",
     status: "sent",
-    attachments: [],
+    attachments,
+    replyTo: reply,
+    reactions: [],
   };
   messagesCache[chatId] = [...(messagesCache[chatId] || []), optimistic];
   const oldDraft = draft;
+  const oldAttachments = pendingAttachments;
   draft = "";
+  pendingAttachments = [];
   replyTo = null;
   renderComposer();
   renderMessages();
@@ -283,7 +304,7 @@ async function sendMessage() {
   try {
     const res = await apiFetch(`/api/chats/${chatId}/messages`, {
       method: "POST",
-      body: JSON.stringify({ text }),
+      body: JSON.stringify({ text, attachments, replyTo: reply?.id || null }),
     });
     if (res.message) {
       messagesCache[chatId] = (messagesCache[chatId] || []).map((m) =>
@@ -296,6 +317,8 @@ async function sendMessage() {
   } catch (e) {
     messagesCache[chatId] = (messagesCache[chatId] || []).filter((m) => m.id !== tempId);
     draft = oldDraft;
+    pendingAttachments = oldAttachments;
+    replyTo = reply;
     renderComposer();
     renderMessages();
     alert("Не удалось отправить сообщение: " + e.message);
@@ -334,10 +357,49 @@ async function searchUsers(q) {
   renderUserSearchResults();
 }
 
+async function createGroupChat() {
+  groupError = "";
+  const title = groupTitle.trim();
+  if (title.length < 2) {
+    groupError = "Название группы слишком короткое";
+    renderUserSearchResults();
+    return;
+  }
+  try {
+    const res = await apiFetch("/api/groups", {
+      method: "POST",
+      body: JSON.stringify({ title, memberIds: groupMembers.map((u) => u.id) }),
+    });
+    await loadChats();
+    if (res.chat?.id) selectChat(res.chat.id);
+    closeUserSearch();
+  } catch (e) {
+    groupError = e.message || "Не удалось создать группу";
+    renderUserSearchResults();
+  }
+}
+
+function toggleGroupMember(userId) {
+  const user = userSearchResults.find((u) => u.id === userId);
+  if (!user) return;
+  if (groupMembers.some((u) => u.id === userId)) {
+    groupMembers = groupMembers.filter((u) => u.id !== userId);
+  } else {
+    groupMembers = [...groupMembers, user];
+  }
+  renderUserSearchResults();
+}
+
+function removeGroupMember(userId) {
+  groupMembers = groupMembers.filter((u) => u.id !== userId);
+  renderUserSearchResults();
+}
+
 function selectChat(chatId) {
   activeChatId = chatId;
   replyTo = null;
   draft = "";
+  pendingAttachments = [];
   if (isMobile()) sidebarOpen = false;
   if (!messagesCache[chatId]) messagesCache[chatId] = [];
   updateShell();
@@ -351,8 +413,12 @@ function selectChat(chatId) {
 
 function openUserSearch() {
   userSearchOpen = true;
+  userSearchMode = "direct";
   userSearchQuery = "";
   userSearchResults = [];
+  groupTitle = "";
+  groupMembers = [];
+  groupError = "";
   render();
   setTimeout(() => {
     const input = document.getElementById("user-search-input");
@@ -364,6 +430,9 @@ function closeUserSearch() {
   userSearchOpen = false;
   userSearchQuery = "";
   userSearchResults = [];
+  groupTitle = "";
+  groupMembers = [];
+  groupError = "";
   render();
 }
 
@@ -474,18 +543,30 @@ function renderMainShell() {
 
 function renderUserSearchModal() {
   return `
-    <div class="modal-backdrop" data-action="close-user-search">
+    <div class="modal-backdrop" data-theme="${theme}" data-action="close-user-search">
       <div class="modal" onclick="event.stopImmediatePropagation()">
         <div class="modal__header">
-          <strong>Найти пользователя</strong>
+          <strong>Новая переписка</strong>
           ${iconButton("close-user-search", "Закрыть", "x")}
         </div>
+        <div class="modal-tabs">
+          <button class="modal-tab ${userSearchMode === "direct" ? "active" : ""}" type="button" data-action="new-chat-mode" data-mode="direct">Диалог</button>
+          <button class="modal-tab ${userSearchMode === "group" ? "active" : ""}" type="button" data-action="new-chat-mode" data-mode="group">Группа</button>
+        </div>
+        ${
+          userSearchMode === "group"
+            ? `<label class="auth-field modal-field">
+                <span>Название группы</span>
+                <input id="group-title" type="text" value="${escapeHtml(groupTitle)}" placeholder="Команда проекта" maxlength="80" />
+              </label>`
+            : ""
+        }
         <div class="search-field" style="margin: 12px 0;">
           ${icon("search", 17)}
           <input id="user-search-input" type="text" value="${escapeHtml(userSearchQuery)}" placeholder="Имя или логин" autocomplete="off" />
         </div>
         <div class="user-search-results" id="user-search-results"></div>
-        <div class="modal__hint">Начните вводить имя — результаты появятся автоматически</div>
+        <div class="modal__hint">${userSearchMode === "group" ? "Выберите участников и создайте группу" : "Начните вводить имя — результаты появятся автоматически"}</div>
       </div>
     </div>
   `;
@@ -495,18 +576,36 @@ function renderUserSearchResults() {
   const container = document.getElementById("user-search-results");
   if (!container) return;
 
+  const selected = userSearchMode === "group" && groupMembers.length
+    ? `<div class="selected-members">${groupMembers
+        .map(
+          (u) =>
+            `<button class="selected-member" type="button" data-action="remove-group-member" data-user-id="${u.id}">${escapeHtml(u.displayName)} ${icon("x", 13)}</button>`,
+        )
+        .join("")}</div>`
+    : "";
+  const groupActions = userSearchMode === "group"
+    ? `<div class="group-actions">
+        ${groupError ? `<div class="auth-error">${escapeHtml(groupError)}</div>` : ""}
+        <button class="btn btn-primary" type="button" data-action="create-group">Создать группу</button>
+      </div>`
+    : "";
+
   if (!userSearchQuery.trim()) {
-    container.innerHTML = `<div class="user-search-empty">Введите запрос для поиска пользователей</div>`;
+    container.innerHTML = `${selected}<div class="user-search-empty">Введите запрос для поиска пользователей</div>${groupActions}`;
     return;
   }
   if (!userSearchResults.length) {
-    container.innerHTML = `<div class="user-search-empty">Никого не найдено</div>`;
+    container.innerHTML = `${selected}<div class="user-search-empty">Никого не найдено</div>${groupActions}`;
     return;
   }
 
-  container.innerHTML = userSearchResults
-    .map(
-      (u) => `
+  container.innerHTML = `
+    ${selected}
+    ${userSearchResults
+      .map((u) => {
+        const inGroup = groupMembers.some((member) => member.id === u.id);
+        return `
         <div class="user-row">
           <span class="avatar avatar--small" style="--accent:#229ed9">
             <img src="${escapeHtml(u.avatar || asset("avatar-design.png"))}" alt="" />
@@ -515,11 +614,17 @@ function renderUserSearchResults() {
             <strong>${escapeHtml(u.displayName)}</strong>
             <span>@${escapeHtml(u.username)}</span>
           </div>
-          <button class="btn btn-primary" type="button" data-action="start-direct" data-user-id="${u.id}">Написать</button>
+          ${
+            userSearchMode === "group"
+              ? `<button class="btn ${inGroup ? "" : "btn-primary"}" type="button" data-action="toggle-group-member" data-user-id="${u.id}">${inGroup ? "Убрать" : "Добавить"}</button>`
+              : `<button class="btn btn-primary" type="button" data-action="start-direct" data-user-id="${u.id}">Написать</button>`
+          }
         </div>
-      `,
-    )
-    .join("");
+      `;
+      })
+      .join("")}
+    ${groupActions}
+  `;
 }
 
 function renderThemeButton() {
@@ -684,14 +789,33 @@ function renderMessages() {
 function renderComposer() {
   const composer = document.getElementById("composer");
   if (!composer) return;
-  const canSend = draft.trim().length > 0;
+  const canSend = draft.trim().length > 0 || pendingAttachments.length > 0;
   composer.innerHTML = `
     ${
       replyTo
         ? `<div class="composer__reply">${icon("reply", 15)}<span><strong>${escapeHtml(replyTo.author)}</strong> ${escapeHtml(replyTo.text)}</span>${iconButton("clear-reply", "Отмена", "x", "icon-button--inline")}</div>`
         : ""
     }
+    ${
+      pendingAttachments.length
+        ? `<div class="pending-list">${pendingAttachments
+            .map(
+              (item) => `
+                <span class="pending-item">
+                  ${icon(item.kind === "image" ? "image" : "file", 16)}
+                  <span>${escapeHtml(item.name)}</span>
+                  ${iconButton("remove-attachment", "Убрать", "x", "icon-button--inline", `data-attachment-id="${escapeHtml(item.id)}"`)}
+                </span>
+              `,
+            )
+            .join("")}</div>`
+        : ""
+    }
     <div class="composer__row">
+      <label class="icon-button composer__attach" title="Прикрепить файл" aria-label="Прикрепить файл">
+        ${icon("paperclip", 20)}
+        <input id="attachment-input" type="file" multiple />
+      </label>
       <label class="composer__input">
         ${icon("smile", 20)}
         <textarea id="composer-text" rows="1" placeholder="Сообщение">${escapeHtml(draft)}</textarea>
@@ -718,14 +842,23 @@ function renderComposer() {
       }
     };
   }
+  const fileInput = document.getElementById("attachment-input");
+  if (fileInput) {
+    fileInput.onchange = () => {
+      handleAttachmentFiles([...fileInput.files]);
+      fileInput.value = "";
+    };
+  }
   updateSendButton();
 }
 
 function updateSendButton() {
   const btn = document.getElementById("primary-send");
   if (!btn) return;
-  const can = draft.trim().length > 0;
+  const can = draft.trim().length > 0 || pendingAttachments.length > 0;
   btn.onclick = can ? () => sendMessage() : null;
+  btn.title = can ? "Отправить" : "Голосовое (не доступно)";
+  btn.innerHTML = icon(can ? "send" : "mic", 20);
   btn.style.opacity = can ? "1" : "0.6";
   btn.style.cursor = can ? "pointer" : "default";
 }
@@ -736,9 +869,53 @@ function autoResizeTextarea(ta) {
   ta.style.height = Math.min(ta.scrollHeight, 116) + "px";
 }
 
-function toggleReaction(messageId, emoji) {
+async function fileToAttachment(file) {
+  const maxFileBytes = 2.8 * 1024 * 1024;
+  if (file.size > maxFileBytes) {
+    throw new Error(`${file.name}: файл больше ${formatSize(maxFileBytes)}`);
+  }
+  const url = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error(`${file.name}: не удалось прочитать файл`));
+    reader.readAsDataURL(file);
+  });
+  return {
+    id: makeId(),
+    kind: file.type.startsWith("image/") ? "image" : "file",
+    name: file.name || "attachment",
+    size: file.size,
+    mime: file.type,
+    url,
+  };
+}
+
+async function handleAttachmentFiles(files) {
+  if (!files.length) return;
+  const room = Math.max(0, 8 - pendingAttachments.length);
+  const selected = files.slice(0, room);
+  if (!selected.length) {
+    alert("Можно прикрепить не больше 8 файлов");
+    return;
+  }
+  try {
+    const attachments = await Promise.all(selected.map(fileToAttachment));
+    pendingAttachments = [...pendingAttachments, ...attachments];
+    renderComposer();
+  } catch (e) {
+    alert(e.message || "Не удалось добавить вложение");
+  }
+}
+
+function removeAttachment(id) {
+  pendingAttachments = pendingAttachments.filter((item) => item.id !== id);
+  renderComposer();
+}
+
+async function toggleReaction(messageId, emoji) {
   if (!activeChatId) return;
   const list = messagesCache[activeChatId] || [];
+  const previous = list;
   messagesCache[activeChatId] = list.map((m) => {
     if (m.id !== messageId) return m;
     const reactions = m.reactions ? [...m.reactions] : [];
@@ -759,6 +936,20 @@ function toggleReaction(messageId, emoji) {
     return { ...m, reactions };
   });
   renderMessages();
+  try {
+    const result = await apiFetch(`/api/messages/${messageId}/reactions`, {
+      method: "POST",
+      body: JSON.stringify({ emoji }),
+    });
+    messagesCache[activeChatId] = (messagesCache[activeChatId] || []).map((m) =>
+      m.id === messageId ? { ...m, reactions: result.reactions || [] } : m,
+    );
+    renderMessages();
+  } catch (e) {
+    messagesCache[activeChatId] = previous;
+    renderMessages();
+    alert("Не удалось поставить реакцию: " + e.message);
+  }
 }
 
 function updateThemeButton() {
@@ -793,6 +984,12 @@ function attachGlobalListeners() {
     if (action === "logout") doLogout();
     if (action === "new-chat") openUserSearch();
     if (action === "close-user-search") closeUserSearch();
+    if (action === "new-chat-mode") {
+      userSearchMode = btn.dataset.mode || "direct";
+      groupError = "";
+      render();
+      setTimeout(() => document.getElementById("user-search-input")?.focus(), 30);
+    }
     if (action === "select-chat") {
       selectChat(btn.dataset.chatId);
     }
@@ -817,6 +1014,15 @@ function attachGlobalListeners() {
     if (action === "start-direct") {
       startDirectChat(btn.dataset.userId);
     }
+    if (action === "toggle-group-member") {
+      toggleGroupMember(btn.dataset.userId);
+    }
+    if (action === "remove-group-member") {
+      removeGroupMember(btn.dataset.userId);
+    }
+    if (action === "create-group") {
+      createGroupChat();
+    }
     if (action === "auth-mode") {
       authMode = btn.dataset.mode;
       authError = "";
@@ -824,6 +1030,7 @@ function attachGlobalListeners() {
     }
     if (action === "reply") {
       replyTo = {
+        id: btn.dataset.messageId,
         author: btn.dataset.replyAuthor || "Сообщение",
         text: btn.dataset.replyText || "",
       };
@@ -836,6 +1043,9 @@ function attachGlobalListeners() {
     }
     if (action === "toggle-reaction") {
       toggleReaction(btn.dataset.messageId, btn.dataset.emoji);
+    }
+    if (action === "remove-attachment") {
+      removeAttachment(btn.dataset.attachmentId);
     }
     if (action === "quick-heart") {
       draft = "❤️";
@@ -861,6 +1071,10 @@ function attachGlobalListeners() {
       clearTimeout(window.__usTimer);
       window.__usTimer = setTimeout(() => searchUsers(userSearchQuery), 220);
     }
+    if (t.id === "group-title") {
+      groupTitle = t.value;
+      groupError = "";
+    }
   });
 
   // auth form submit
@@ -877,7 +1091,21 @@ function attachGlobalListeners() {
     }
   });
 
-  // drag & drop disabled in this version (text only)
+  document.addEventListener("dragover", (e) => {
+    if (!currentUser || !activeChatId) return;
+    e.preventDefault();
+    document.getElementById("composer")?.classList.add("composer--dragging");
+  });
+  document.addEventListener("dragleave", (e) => {
+    if (!e.relatedTarget) document.getElementById("composer")?.classList.remove("composer--dragging");
+  });
+  document.addEventListener("drop", (e) => {
+    if (!currentUser || !activeChatId) return;
+    e.preventDefault();
+    document.getElementById("composer")?.classList.remove("composer--dragging");
+    handleAttachmentFiles([...e.dataTransfer.files]);
+  });
+
   // keyboard global
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
@@ -890,14 +1118,6 @@ function attachGlobalListeners() {
   });
 }
 
-function updateShell() {
-  const shell = document.getElementById("app-shell");
-  if (shell) {
-    shell.dataset.theme = theme;
-    shell.classList.toggle("sidebar-open", sidebarOpen);
-  }
-}
-
 function attachListeners() {
   // re-attach per render for dynamic parts
   const ta = document.getElementById("composer-text");
@@ -907,6 +1127,16 @@ function attachListeners() {
       autoResizeTextarea(ta);
       updateSendButton();
     };
+  }
+}
+
+async function refreshActiveChat() {
+  if (refreshBusy || !currentUser || !activeChatId || document.visibilityState !== "visible") return;
+  refreshBusy = true;
+  try {
+    await Promise.all([loadMessages(activeChatId), loadChats()]);
+  } finally {
+    refreshBusy = false;
   }
 }
 
@@ -922,19 +1152,9 @@ async function initApp() {
   render();
   updateThemeButton();
 
-  // light polling for active chat messages (every 6s)
   setInterval(() => {
-    if (currentUser && activeChatId && document.visibilityState === "visible") {
-      loadMessages(activeChatId);
-    }
+    refreshActiveChat();
   }, 6000);
-
-  // also refresh chats occasionally
-  setInterval(() => {
-    if (currentUser && document.visibilityState === "visible") {
-      loadChats();
-    }
-  }, 25000);
 }
 
 function render() {

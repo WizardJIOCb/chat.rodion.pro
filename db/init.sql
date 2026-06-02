@@ -48,10 +48,19 @@ create table if not exists messages (
   created_at timestamptz not null default now()
 );
 
+create table if not exists message_reactions (
+  message_id bigint not null references messages(id) on delete cascade,
+  user_id bigint not null references users(id) on delete cascade,
+  emoji text not null,
+  created_at timestamptz not null default now(),
+  primary key (message_id, user_id, emoji)
+);
+
 create index if not exists idx_sessions_user_id on sessions(user_id);
 create index if not exists idx_sessions_expires_at on sessions(expires_at);
 create index if not exists idx_chat_members_user_id on chat_members(user_id);
 create index if not exists idx_messages_chat_created on messages(chat_id, created_at);
+create index if not exists idx_message_reactions_user_id on message_reactions(user_id);
 create index if not exists idx_users_search on users using gin (
   to_tsvector('simple', username || ' ' || display_name)
 );
