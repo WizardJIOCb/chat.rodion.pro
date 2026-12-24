@@ -30,9 +30,20 @@ export class PostgresStore {
       }
     }
 
-    const args = ["-X", "-q", "-t", "-A", "-d", this.url, "-v", "ON_ERROR_STOP=1", "-c", finalSql];
+    const connection = new URL(this.url);
+    const password = connection.searchParams.get("password") ?? decodeURIComponent(connection.password);
+    connection.password = "";
+    connection.searchParams.delete("password");
+    const args = ["-X", "-q", "-t", "-A", "-d", connection.href, "-v", "ON_ERROR_STOP=1", "-c", finalSql];
 
     const result = spawnSync("psql", args, {
+      env: {
+        PATH: process.env.PATH,
+        SystemRoot: process.env.SystemRoot,
+        PGCONNECT_TIMEOUT: "5",
+        PGCLIENTENCODING: "UTF8",
+        ...(password ? { PGPASSWORD: password } : {}),
+      },
       encoding: "utf8",
       maxBuffer: 1024 * 1024 * 16,
     });
